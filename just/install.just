@@ -434,3 +434,7 @@ install-thinkpad-fingerprint *args:
 # Configurar huella con contraseña de respaldo en i3lock
 configure-i3lock-fingerprint *args:
     bash scripts/install/configure_i3lock_fingerprint_linux.sh {{args}}
+
+# Instalar la última versión estable de ORAS CLI
+install-oras *args:
+    bash scripts/install/install_oras_unix.sh {{args}}
