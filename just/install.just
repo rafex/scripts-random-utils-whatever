@@ -2,6 +2,24 @@
 # just/install.just — Tareas para scripts/install/
 # =============================================================================
 
+# Instalar o actualizar codebase-memory-mcp desde sus releases oficiales
+# Uso: just install-codebase-memory-mcp --check|--plan|--apply|--status
+install-codebase-memory-mcp *args:
+    bash scripts/install/install_codebase_memory_mcp_unix.sh {{args}}
+
+# Actualizar codebase-memory-mcp (acepta --version X.Y.Z)
+update-codebase-memory-mcp *args:
+    bash scripts/install/install_codebase_memory_mcp_unix.sh --apply {{args}}
+
+# Instalar o actualizar Open Code Review (comando ocr) desde sus releases oficiales
+# Uso: just install-open-code-review --check|--plan|--apply|--status
+install-open-code-review *args:
+    bash scripts/install/install_open_code_review_unix.sh {{args}}
+
+# Actualizar Open Code Review (acepta --version X.Y.Z)
+update-open-code-review *args:
+    bash scripts/install/install_open_code_review_unix.sh --apply {{args}}
+
 # Crear un USB booteable desde una ISO de Debian/Linux
 # Uso: just create-usb --from debian.iso --to disk4
 create-usb *args:
