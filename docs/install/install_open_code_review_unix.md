@@ -9,12 +9,12 @@ tags:
 
 # install_open_code_review_unix.sh
 
-Instala o actualiza el CLI `ocr` de Open Code Review desde el instalador y los
-releases oficiales de Alibaba en macOS y Linux.
+Instala o actualiza el CLI `ocr` y las skills globales de Open Code Review para
+Codex, Claude Code y OpenCode desde las fuentes oficiales en macOS y Linux.
 
 - **Ruta:** `scripts/install/install_open_code_review_unix.sh`
 - **SO requerido:** macOS, Linux
-- **Dependencias:** `bash`, `curl`, `env`, `mkdir`, `mktemp`, `rm`, `sh`, `shasum` o `sha256sum`
+- **Dependencias:** `bash`, `curl`, `env`, `mkdir`, `mktemp`, `npx` (Node.js/npm), `rm`, `sh`, `shasum` o `sha256sum`
 
 ______________________________________________________________________
 
@@ -35,6 +35,7 @@ ______________________________________________________________________
 - Ejecutar como usuario normal; no se usa `sudo`.
 - `curl` y acceso HTTPS a `open-codereview.ai` y GitHub durante `--apply`.
 - `git >= 2.41` para usar OCR en repositorios.
+- `npx` para instalar las skills en los directorios globales de los agentes.
 - El instalador oficial requiere `shasum` o `sha256sum` para validar el release.
 
 ## Uso
@@ -58,8 +59,8 @@ just update-open-code-review
 |---|---|---|
 | `--check` | — | Comprueba el binario instalado y muestra su versión |
 | `--status` | — | Muestra la versión instalada o indica que falta |
-| `--plan` | — | Describe la instalación sin descargar ni escribir |
-| `--apply` | — | Instala o actualiza desde el release estable |
+| `--plan` | — | Describe la instalación y la integración sin descargar ni escribir |
+| `--apply` | — | Instala/actualiza el binario y agrega las skills a Codex, Claude Code y OpenCode |
 | `--version X.Y.Z` | — | Instala una versión específica junto con `--apply` |
 | `--help` | `-h` | Muestra la ayuda |
 
@@ -106,9 +107,10 @@ OCR_INSTALL_DIR="$HOME/bin" just install-open-code-review --apply
 
 - Descarga el instalador oficial por HTTPS y valida su sintaxis antes de ejecutarlo.
 - El instalador upstream comprueba el SHA-256 publicado con cada release antes de instalar el binario.
+- Instala las skills `open-code-review` y `open-code-review-delegate` globalmente para los tres agentes, fijadas a la misma versión del binario.
 - Instala en un directorio del usuario sin usar `sudo`.
 - Rechaza ejecución como root y rutas administradas que sean enlaces simbólicos.
-- No configura proveedores LLM, credenciales ni integraciones de agentes.
+- No configura proveedores LLM ni almacena credenciales.
 
 La comprobación de sintaxis no autentica el instalador descargado; su código se
 ejecuta con los permisos del usuario actual.
@@ -133,11 +135,17 @@ ejecuta con los permisos del usuario actual.
 
 **Solución:** no uses el archivo; revisa la conexión y repite la descarga más tarde.
 
+### `Snyk` reporta riesgo en una skill
+
+**Causa:** el CLI `skills` muestra evaluaciones de seguridad de terceros al instalar skills; el resultado puede variar por versión.
+
+**Solución:** revisa el informe enlazado por el CLI antes de usar la skill en sesiones con acceso a datos sensibles.
+
 ## Changelog
 
 ### [Unreleased]
 
-- Sin cambios pendientes.
+- **feat:** integrar las skills de Open Code Review en Codex, Claude Code y OpenCode durante la instalación.
 
 ### v1.0.0 — 2026-12-15
 

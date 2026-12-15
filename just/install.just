@@ -2,7 +2,7 @@
 # just/install.just — Tareas para scripts/install/
 # =============================================================================
 
-# Instalar o actualizar codebase-memory-mcp desde sus releases oficiales
+# Instalar o actualizar codebase-memory-mcp y configurar Codex/Claude/OpenCode
 # Uso: just install-codebase-memory-mcp --check|--plan|--apply|--status
 install-codebase-memory-mcp *args:
     bash scripts/install/install_codebase_memory_mcp_unix.sh {{args}}
@@ -11,7 +11,7 @@ install-codebase-memory-mcp *args:
 update-codebase-memory-mcp *args:
     bash scripts/install/install_codebase_memory_mcp_unix.sh --apply {{args}}
 
-# Instalar o actualizar Open Code Review (comando ocr) desde sus releases oficiales
+# Instalar o actualizar Open Code Review y sus skills para Codex/Claude/OpenCode
 # Uso: just install-open-code-review --check|--plan|--apply|--status
 install-open-code-review *args:
     bash scripts/install/install_open_code_review_unix.sh {{args}}

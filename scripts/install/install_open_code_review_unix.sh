@@ -88,10 +88,11 @@ main() {
       info "descargar el instalador oficial por HTTPS desde $INSTALLER_URL"
       info "instalar la versión ${REQUESTED_VERSION:-estable más reciente} en $INSTALL_DIR"
       info 'verificar el SHA-256 publicado por el release sin usar sudo'
+      info 'instalar las skills de OCR globalmente para Codex, Claude Code y OpenCode'
       ;;
     --apply)
       command -v curl >/dev/null 2>&1 || die 'curl es necesario para --apply'
-      for command_name in env mkdir sh mktemp rm; do
+      for command_name in env mkdir npx sh mktemp rm; do
         command -v "$command_name" >/dev/null 2>&1 || die "falta el comando: $command_name"
       done
       mkdir -p -- "$INSTALL_DIR"
@@ -108,7 +109,18 @@ main() {
           PATH="$INSTALL_DIR:${PATH:-}" sh "$INSTALLER_TMP"
       fi
       [[ -x "$INSTALL_DIR/ocr" ]] || die 'el instalador no creó el binario esperado'
-      printf 'Instalado: %s\n' "$(binary_version)"
+      local installed_info installed_tag
+      installed_info="$(binary_version)"
+      [[ "$installed_info" =~ ^open-code-review[[:space:]]+v([0-9]+\.[0-9]+\.[0-9]+)([[:space:]]|$) ]] ||
+        die "no se pudo obtener una versión estable para instalar las skills: $installed_info"
+      installed_tag="v${BASH_REMATCH[1]}"
+      printf 'Instalado: %s\n' "$installed_info"
+      printf 'Configurando skills globales para Codex, Claude Code y OpenCode...\n'
+      npx --yes skills add "alibaba/open-code-review@${installed_tag}" \
+        --skill open-code-review --skill open-code-review-delegate \
+        --global --agent codex --agent claude-code --agent opencode --yes ||
+        die 'ocr quedó instalado, pero no se completó la integración de skills; vuelve a ejecutar --apply'
+      printf 'Reinicia las sesiones de Codex, Claude Code y OpenCode para cargar las skills.\n'
       ;;
   esac
 }

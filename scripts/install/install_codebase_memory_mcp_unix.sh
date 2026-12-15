@@ -21,7 +21,7 @@ Uso:
   install_codebase_memory_mcp_unix.sh [--check|--status|--plan]
   install_codebase_memory_mcp_unix.sh --apply [--version X.Y.Z]
 
-Instala o actualiza el binario en ~/.local/bin sin configurar clientes MCP.
+Instala o actualiza el binario y registra MCP en Claude Code, Codex y OpenCode.
 CBM_BIN_DIR permite elegir otro directorio absoluto de instalación.
 EOF
 }
@@ -87,11 +87,11 @@ main() {
     --plan)
       info "descargar el instalador oficial por HTTPS desde $INSTALLER_URL"
       info "instalar la versión ${REQUESTED_VERSION:-estable más reciente} en $BIN_DIR"
-      info 'verificar el SHA-256 del release y omitir la configuración de clientes'
+      info 'verificar SHA-256 y configurar el servidor MCP para Claude Code, Codex y OpenCode'
       ;;
     --apply)
       command -v curl >/dev/null 2>&1 || die 'curl es necesario para --apply'
-      for command_name in bash env mkdir mktemp rm; do
+      for command_name in bash env mkdir mktemp opencode rm; do
         command -v "$command_name" >/dev/null 2>&1 || die "falta el comando: $command_name"
       done
       mkdir -p -- "$BIN_DIR"
@@ -103,12 +103,16 @@ main() {
       if [[ -n "$REQUESTED_VERSION" ]]; then
         PATH="$BIN_DIR:${PATH:-}" env -u CBM_DOWNLOAD_URL \
           CBM_DOWNLOAD_URL="https://github.com/DeusData/codebase-memory-mcp/releases/download/v${REQUESTED_VERSION}" \
-          bash "$INSTALLER_TMP" --skip-config --dir "$BIN_DIR"
+          bash "$INSTALLER_TMP" --clients=claude,codex --dir "$BIN_DIR"
       else
-        PATH="$BIN_DIR:${PATH:-}" env -u CBM_DOWNLOAD_URL bash "$INSTALLER_TMP" --skip-config --dir "$BIN_DIR"
+        PATH="$BIN_DIR:${PATH:-}" env -u CBM_DOWNLOAD_URL bash "$INSTALLER_TMP" \
+          --clients=claude,codex --dir "$BIN_DIR"
       fi
       [[ -x "$BIN_DIR/codebase-memory-mcp" ]] || die 'el instalador no creó el binario esperado'
+      opencode mcp add --global codebase-memory-mcp -- "$BIN_DIR/codebase-memory-mcp" ||
+        die 'codebase-memory-mcp quedó instalado, pero no se pudo registrar en OpenCode'
       printf 'Instalado: %s\n' "$(binary_version)"
+      printf 'Reinicia las sesiones de Codex, Claude Code y OpenCode para cargar las integraciones.\n'
       ;;
   esac
 }
