@@ -82,6 +82,7 @@ Este inventario se mantiene junto con los scripts. El validador documental compr
 | `scripts/install/install_codebase_memory_mcp_unix.sh` | macOS/Linux | install-codebase-memory-mcp, update-codebase-memory-mcp | no | sí | medio | [doc](install/install_codebase_memory_mcp_unix.md) |
 | `scripts/install/install_open_code_review_unix.sh` | macOS/Linux | install-open-code-review, update-open-code-review | no | sí | medio | [doc](install/install_open_code_review_unix.md) |
 | `scripts/install/install_firefox_mozilla_linux.sh` | Linux | install-firefox-mozilla | sí | sí | medio | [doc](install/install_firefox_mozilla_linux.md) |
+| `scripts/install/install_gnu_coreutils_linux.sh` | Linux | install-gnu-coreutils, update-gnu-coreutils, package-gnu-coreutils | no | sí | medio | [doc](install/install_gnu_coreutils_linux.md) |
 | `scripts/install/install_github_cli_linux.sh` | Linux | install-github-cli | sí | sí | medio | [doc](install/install_github_cli_linux.md) |
 | `scripts/install/install_java_runtime_linux.sh` | Linux | install-java-runtime | no | sí | medio | [doc](install/install_java_runtime_linux.md) |
 | `scripts/install/install_node_runtime_linux.sh` | Linux | install-node-runtime | no | sí | medio | [doc](install/install_node_runtime_linux.md) |

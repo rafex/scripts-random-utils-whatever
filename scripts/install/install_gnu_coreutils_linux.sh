@@ -1,0 +1,254 @@
+#!/usr/bin/env bash
+# v1.0.0 — Construye, empaqueta e instala GNU Coreutils con los nombres originales.
+set -Eeuo pipefail
+umask 077
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd)"
+
+ACTION='--check'
+VERSION=''
+JOBS=''
+DEB_DIR="${COREUTILS_DEB_DIR:-$REPO_ROOT/dist/packages}"
+GNU_BASE='https://ftp.gnu.org/gnu/coreutils'
+GNU_KEYRING_URL='https://ftp.gnu.org/gnu/gnu-keyring.gpg'
+GNU_SIGNING_FINGERPRINT='6C37DC12121A5006BC1DB804DF6FD971306037D9'
+PACKAGE='coreutils'
+DEBIAN_REVISION='99rafex1'
+TEMP_DIR=''
+
+die() { printf '✗ ERROR: %s\n' "$*" >&2; exit 1; }
+info() { printf '→ %s\n' "$*"; }
+cleanup() { [[ -z "$TEMP_DIR" ]] || rm -rf -- "$TEMP_DIR"; }
+
+usage() {
+  cat <<'EOF'
+Uso:
+  install_gnu_coreutils_linux.sh [--check|--status|--plan]
+  install_gnu_coreutils_linux.sh --package [--version X.Y[.Z]] [--jobs N]
+  install_gnu_coreutils_linux.sh --apply [--version X.Y[.Z]] [--jobs N]
+
+Descarga la versión estable más reciente de GNU Coreutils, verifica su firma,
+construye un paquete DEB que reemplaza los comandos del paquete Debian coreutils.
+--package solo genera el DEB; --apply también lo instala con APT.
+COREUTILS_DEB_DIR y COREUTILS_JOBS permiten cambiar salida y paralelismo.
+EOF
+}
+
+parse_args() {
+  local selected=false
+  while (($#)); do
+    case "$1" in
+      --check|--status|--plan|--package|--apply)
+        [[ "$selected" == false ]] || die 'selecciona una sola acción'
+        ACTION="$1"
+        selected=true
+        ;;
+      --version)
+        (($# >= 2)) || die '--version requiere X.Y o X.Y.Z'
+        VERSION="${2#v}"
+        [[ "$VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] ||
+          die 'la versión debe tener formato X.Y o X.Y.Z'
+        shift
+        ;;
+      --jobs)
+        (($# >= 2)) || die '--jobs requiere un entero positivo'
+        JOBS="$2"
+        [[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || die '--jobs requiere un entero positivo'
+        shift
+        ;;
+      --help|-h) usage; exit 0 ;;
+      *) die "opción desconocida: $1" ;;
+    esac
+    shift
+  done
+  [[ -z "$VERSION" || "$ACTION" == --package || "$ACTION" == --apply ]] ||
+    die '--version solo se usa con --package o --apply'
+  [[ -z "$JOBS" || "$ACTION" == --package || "$ACTION" == --apply ]] ||
+    die '--jobs solo se usa con --package o --apply'
+}
+
+validate_environment() {
+  local ID ID_LIKE VERSION
+  [[ "$(uname -s)" == Linux ]] || die 'este script solo funciona en Linux'
+  [[ -r /etc/os-release ]] || die 'no se puede leer /etc/os-release'
+  # shellcheck disable=SC1091
+  . /etc/os-release
+  [[ "${ID:-}" == debian || " ${ID_LIKE:-} " == *' debian '* ]] ||
+    die "se requiere Debian o una distribución compatible con APT (actual: ${ID:-desconocida})"
+  [[ "$DEB_DIR" == /* ]] || die 'COREUTILS_DEB_DIR debe ser una ruta absoluta'
+  [[ ! -L "$DEB_DIR" ]] || die "no se acepta una ruta de salida simbólica: $DEB_DIR"
+  command -v dpkg >/dev/null 2>&1 || die 'dpkg no está disponible'
+  command -v dpkg-deb >/dev/null 2>&1 || die 'dpkg-deb no está disponible'
+  command -v dpkg-query >/dev/null 2>&1 || die 'dpkg-query no está disponible'
+}
+
+latest_version() {
+  local listing
+  command -v curl >/dev/null 2>&1 || die 'curl es necesario para consultar el release estable'
+  listing="$(curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+    --retry 3 "$GNU_BASE/")" || die 'no se pudo consultar el índice oficial de GNU'
+  printf '%s\n' "$listing" |
+    grep -oE 'coreutils-[0-9]+\.[0-9]+(\.[0-9]+)?\.tar\.xz' |
+    sed -E 's/^coreutils-//; s/\.tar\.xz$//' |
+    sort -V | tail -n 1
+}
+
+resolve_version() {
+  if [[ -z "$VERSION" ]]; then
+    VERSION="$(latest_version)"
+  fi
+  [[ "$VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] ||
+    die "no se pudo resolver una versión estable: ${VERSION:-vacía}"
+}
+
+package_status() {
+  local status version
+  status="$(dpkg-query -W -f='${Status}' "$PACKAGE" 2>/dev/null || true)"
+  version="$(installed_version 2>/dev/null || true)"
+  [[ "$status" == 'install ok installed' && "$version" == *-"$DEBIAN_REVISION" ]]
+}
+
+installed_version() {
+  dpkg-query -W -f='${Version}\n' "$PACKAGE" 2>/dev/null
+}
+
+show_status() {
+  if package_status; then
+    printf '%s=%s\n' "$PACKAGE" "$(installed_version)"
+    printf 'binario=%s\n' "$(command -v ls 2>/dev/null || printf 'ausente en PATH')"
+  else
+    printf '%s=missing\n' "$PACKAGE"
+    return 1
+  fi
+}
+
+check_build_tools() {
+  local tool
+  for tool in awk curl gcc gawk gpg gpgv grep install make mkdir msgfmt msgmerge mv perl rm sed sort tar xgettext xz; do
+    command -v "$tool" >/dev/null 2>&1 || die "falta la dependencia de compilación: $tool"
+  done
+  command -v dpkg-deb >/dev/null 2>&1 || die 'dpkg-deb no está disponible'
+}
+
+build_package() {
+  local arch libc_version jobs source archive signature keyring fingerprint stage deb_name deb_path
+  arch="$(dpkg --print-architecture)"
+  libc_version="$(dpkg-query -W -f='${Version}\n' "libc6:$arch" 2>/dev/null)" ||
+    die 'no se pudo obtener la versión de libc6 para declarar las dependencias del DEB'
+  jobs="${JOBS:-${COREUTILS_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || printf '1')}}"
+  [[ "$jobs" =~ ^[1-9][0-9]*$ ]] || die 'COREUTILS_JOBS debe ser un entero positivo'
+  ((jobs <= 8)) || jobs=8
+
+  archive="coreutils-${VERSION}.tar.xz"
+  signature="${archive}.sig"
+  source="$TEMP_DIR/coreutils-${VERSION}"
+  keyring="$TEMP_DIR/gnu-keyring.gpg"
+  stage="$TEMP_DIR/package-root"
+  deb_name="${PACKAGE}_${VERSION}-${DEBIAN_REVISION}_${arch}.deb"
+  deb_path="$TEMP_DIR/$deb_name"
+
+  info "descargando GNU Coreutils $VERSION desde ftp.gnu.org"
+  curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 \
+    "$GNU_BASE/$archive" -o "$TEMP_DIR/$archive" || die 'no se pudo descargar el tarball oficial'
+  curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 \
+    "$GNU_BASE/$signature" -o "$TEMP_DIR/$signature" || die 'no se pudo descargar la firma OpenPGP'
+  curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 \
+    "$GNU_KEYRING_URL" -o "$keyring" || die 'no se pudo descargar el keyring oficial de GNU'
+
+  fingerprint="$(gpg --show-keys --with-colons "$keyring" 2>/dev/null |
+    awk -F: '$1 == "fpr" {print $10}' | grep -Fx "$GNU_SIGNING_FINGERPRINT" || true)"
+  [[ "$fingerprint" == "$GNU_SIGNING_FINGERPRINT" ]] ||
+    die 'el keyring de GNU no contiene la huella fijada para la firma de Coreutils'
+  gpgv --keyring "$keyring" "$TEMP_DIR/$signature" "$TEMP_DIR/$archive" >/dev/null 2>&1 ||
+    die 'la firma OpenPGP del tarball no es válida'
+
+  tar -xJf "$TEMP_DIR/$archive" -C "$TEMP_DIR" || die 'no se pudo extraer el tarball'
+  mkdir -p -- "$TEMP_DIR/build" "$stage/DEBIAN" "$DEB_DIR"
+  info "configurando los nombres originales y construyendo en $jobs procesos"
+  (
+    umask 022
+    cd "$TEMP_DIR/build"
+    "$source/configure" --prefix=/usr \
+      --infodir=/usr/share/info/gnu-coreutils-prefixed \
+      --libexecdir=/usr/libexec/gnu-coreutils-prefixed \
+      --localedir=/usr/share/locale/gnu-coreutils-prefixed --without-openssl \
+      --disable-acl --disable-libcap --without-selinux
+    make -j "$jobs"
+    make DESTDIR="$stage" install
+  ) || die 'falló la compilación o instalación en el área temporal'
+
+  [[ -x "$stage/usr/bin/ls" && -x "$stage/usr/bin/cp" && -x "$stage/usr/bin/rm" ]] ||
+    die 'la instalación temporal no contiene los comandos GNU esperados'
+  install -d -m 0755 "$stage/DEBIAN" "$stage/usr/share/doc/$PACKAGE"
+  install -m 0644 "$source/COPYING" "$stage/usr/share/doc/$PACKAGE/copyright"
+  cat > "$stage/DEBIAN/control" <<EOF
+Package: $PACKAGE
+Version: ${VERSION}-${DEBIAN_REVISION}
+Section: utils
+Priority: required
+Architecture: $arch
+Depends: libc6 (>= $libc_version)
+Essential: yes
+Maintainer: Rafex Scripts <rafex@users.noreply.github.com>
+Description: Upstream GNU Coreutils latest stable release
+ This package replaces the distribution-provided Coreutils commands with the
+ upstream GNU release. A later distribution upgrade may replace this build.
+EOF
+
+  dpkg-deb --build --root-owner-group "$stage" "$deb_path" >/dev/null ||
+    die 'dpkg-deb no pudo construir el paquete'
+  dpkg-deb --info "$deb_path" >/dev/null || die 'el DEB generado no pasó la validación'
+  mv -f -- "$deb_path" "$DEB_DIR/$deb_name"
+  printf 'Paquete generado: %s/%s\n' "$DEB_DIR" "$deb_name"
+}
+
+install_package() {
+  local package_file="$1"
+  command -v apt-get >/dev/null 2>&1 || die 'apt-get no está disponible'
+  if ((EUID == 0)); then
+    apt-get install -y "$package_file"
+  else
+    command -v sudo >/dev/null 2>&1 || die 'sudo es necesario para instalar el paquete'
+    sudo apt-get install -y "$package_file"
+  fi
+}
+
+main() {
+  parse_args "$@"
+  validate_environment
+
+  case "$ACTION" in
+    --check)
+      show_status || die "$PACKAGE no está instalado"
+      ;;
+    --status)
+      show_status || true
+      ;;
+    --plan|--package|--apply)
+      resolve_version
+      local arch deb_name
+      arch="$(dpkg --print-architecture)"
+      deb_name="${PACKAGE}_${VERSION}-${DEBIAN_REVISION}_${arch}.deb"
+      info "versión estable objetivo: $VERSION (https://ftp.gnu.org/gnu/coreutils/)"
+      info 'verificar firma OpenPGP con huella fijada de Pádraig Brady'
+      info 'construir un DEB coreutils que reemplazará ls, cp, rm y las demás utilidades GNU'
+      info "salida: $DEB_DIR/$deb_name"
+      [[ "$ACTION" != --plan ]] || exit 0
+      check_build_tools
+      if [[ "$ACTION" == --apply && "$EUID" -ne 0 ]]; then
+        command -v sudo >/dev/null 2>&1 || die 'sudo es necesario para --apply'
+        sudo -v || die 'no se pudo autenticar con sudo'
+      fi
+      TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/gnu-coreutils.XXXXXX")"
+      trap cleanup EXIT
+      build_package
+      if [[ "$ACTION" == --apply ]]; then
+        install_package "$DEB_DIR/$deb_name" || die 'APT no pudo instalar el DEB generado'
+        printf 'Instalado: GNU Coreutils %s con los nombres originales (ls, cp, rm, etc.)\n' "$VERSION"
+      fi
+      ;;
+  esac
+}
+
+main "$@"

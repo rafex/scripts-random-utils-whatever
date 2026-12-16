@@ -456,3 +456,16 @@ configure-i3lock-fingerprint *args:
 # Instalar la última versión estable de ORAS CLI
 install-oras *args:
     bash scripts/install/install_oras_unix.sh {{args}}
+
+# Construir el DEB más reciente que reemplaza Debian Coreutils
+# Uso: just install-gnu-coreutils --plan|--package|--apply
+install-gnu-coreutils *args:
+    bash scripts/install/install_gnu_coreutils_linux.sh {{args}}
+
+# Actualizar GNU Coreutils al release estable actual y reinstalar su DEB
+update-gnu-coreutils *args:
+    bash scripts/install/install_gnu_coreutils_linux.sh --apply {{args}}
+
+# Construir solo el DEB de reemplazo sin instalarlo
+package-gnu-coreutils *args:
+    bash scripts/install/install_gnu_coreutils_linux.sh --package {{args}}
