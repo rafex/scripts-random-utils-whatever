@@ -54,8 +54,9 @@ just update-gnu-coreutils
 just package-gnu-coreutils
 ```
 
-`--apply` guarda cada release en `~/.local/opt/gnu-coreutils/<versión>` y enlaza
-los comandos (`ls`, `cp`, `rm`, etc.) desde `~/.local/bin`. Los comandos locales
+`--apply` guarda cada compilación en un directorio único bajo
+`~/.local/opt/gnu-coreutils/<versión>/<perfil>/` y enlaza los comandos
+(`ls`, `cp`, `rm`, etc.) desde `~/.local/bin`. Los comandos locales
 tienen prioridad para este usuario; los archivos y paquetes globales quedan
 intactos. En esta máquina `~/.local/bin` ya está antes que `/usr/bin` en `PATH`.
 
@@ -169,6 +170,12 @@ COREUTILS_BIN_DIR="$HOME/.local/bin" COREUTILS_JOBS=4 \
 ### [Unreleased]
 
 - Sin cambios pendientes.
+
+### v2.1.1 — 2026-12-15
+
+**fix:** instalar cada compilación en un directorio único antes de activar sus enlaces.
+
+- Evitar reemplazar un ejecutable mientras está en ejecución durante una actualización local.
 
 ### v2.1.0 — 2026-12-15
 

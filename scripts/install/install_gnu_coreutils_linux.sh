@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# v2.1.0 — Añade una compilación local compatible con las integraciones de Debian.
+# v2.1.1 — Activa las compilaciones locales desde un directorio versionado y único.
 set -Eeuo pipefail
 umask 077
 
@@ -123,7 +123,7 @@ show_status() {
   [[ -x "$ls_bin" ]] || { printf 'GNU Coreutils local=missing\n'; return 1; }
   resolved="$(readlink -f -- "$ls_bin" 2>/dev/null || true)"
   case "$resolved" in
-    "$LOCAL_ROOT"/*/bin/ls) ;;
+    "$LOCAL_ROOT"/*/bin/ls|"$LOCAL_ROOT"/*/*/*/bin/ls) ;;
     *) printf 'GNU Coreutils local=missing\n'; return 1 ;;
   esac
   version="${resolved#"$LOCAL_ROOT"/}"
@@ -178,7 +178,11 @@ build_coreutils() {
     configure_prefix='/usr'
     mkdir -p -- "$stage/DEBIAN" "$DEB_DIR"
   else
-    version_root="$LOCAL_ROOT/$VERSION"
+    if [[ "$DEBIAN_COMPATIBLE" == true ]]; then
+      version_root="$LOCAL_ROOT/$VERSION/debian-compatible/${TEMP_DIR##*/}"
+    else
+      version_root="$LOCAL_ROOT/$VERSION/default/${TEMP_DIR##*/}"
+    fi
     configure_prefix="$version_root"
     mkdir -p -- "$stage$configure_prefix" "$LOCAL_BIN_DIR"
   fi
