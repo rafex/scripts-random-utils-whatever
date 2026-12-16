@@ -1,6 +1,6 @@
 ---
 title: install_gnu_coreutils_linux.sh
-description: Compila y empaqueta GNU Coreutils como reemplazo del paquete Debian
+description: Instala GNU Coreutils en el usuario actual y puede generar un DEB global
 tags:
   - instalación
   - GNU
@@ -9,13 +9,13 @@ tags:
 
 # install_gnu_coreutils_linux.sh
 
-Descarga, verifica y compila el release estable más reciente de GNU Coreutils,
-lo empaqueta como actualización del paquete Debian `coreutils` y opcionalmente
-lo instala con APT usando los nombres originales de los comandos.
+Descarga, verifica y compila el release estable más reciente de GNU Coreutils.
+`--apply` instala los comandos con sus nombres habituales para el usuario actual,
+sin modificar la instalación global. `--package` genera por separado un DEB global.
 
 - **Ruta:** `scripts/install/install_gnu_coreutils_linux.sh`
 - **SO requerido:** Linux
-- **Dependencias:** `bash`, `curl`, `gcc`, `gawk`, `gettext`, `gpg`, `gpgv`, `make`, `perl`, `tar`, `xz`, `dpkg`, `dpkg-deb`, `dpkg-query`; `apt-get` y `sudo` para `--apply`
+- **Dependencias:** `bash`, `curl`, `gcc`, `gawk`, `gettext`, `gpg`, `gpgv`, `make`, `perl`, `tar`, `xz`; `dpkg`, `dpkg-deb`, `dpkg-query` para `--package`
 
 ---
 
@@ -32,98 +32,105 @@ lo instala con APT usando los nombres originales de los comandos.
 
 ## Requisitos
 
-- Debian o distribución derivada compatible con APT.
+- Linux; Debian o derivada compatible con APT para generar el DEB opcional.
 - Conexión HTTPS con `ftp.gnu.org`.
 - Espacio temporal para descargar y compilar Coreutils.
 - `gpg` y `gpgv` para validar la firma OpenPGP con la huella fijada del mantenedor.
 - `gcc`, `make`, `tar` y `xz` para compilar el código fuente.
-- `gettext` (`msgfmt`, `msgmerge`, `xgettext`) para construir los catálogos de traducción incluidos en el release.
+- `gettext` (`msgfmt`, `msgmerge`, `xgettext`) para construir los catálogos de traducción.
 - `gawk` y `perl` para generar archivos durante la compilación.
-- `dpkg-deb` para crear el paquete local.
-- `sudo` para instalarlo cuando no se ejecuta como root.
+- `dpkg-deb` y `dpkg-query` solo para la opción `--package`.
+- `~/.local/bin` debe aparecer antes que `/usr/bin` en `PATH` para que el shell elija las versiones locales. El instalador no cambia archivos de configuración del shell.
 
 ## Uso
 
 ```bash
 just install-gnu-coreutils --check
 just install-gnu-coreutils --plan
-just package-gnu-coreutils
 just install-gnu-coreutils --apply
 just update-gnu-coreutils
+just package-gnu-coreutils
 ```
 
-El paquete se guarda por omisión en `dist/packages/`. Se llama `coreutils` y
-ocupa rutas originales como `/usr/bin/ls`, `/usr/bin/cp` y `/usr/bin/rm`, por lo
-que APT lo trata como reemplazo del paquete `coreutils` instalado. Los comandos
-mantienen sus nombres habituales. Los manuales Info, catálogos de traducción y
-`libstdbuf.so` usan directorios propios. Una actualización futura desde los
-repositorios de la distribución puede sustituir esta compilación upstream.
+`--apply` guarda cada release en `~/.local/opt/gnu-coreutils/<versión>` y enlaza
+los comandos (`ls`, `cp`, `rm`, etc.) desde `~/.local/bin`. Los comandos locales
+tienen prioridad para este usuario; los archivos y paquetes globales quedan
+intactos. En esta máquina `~/.local/bin` ya está antes que `/usr/bin` en `PATH`.
+
+`--package` genera un DEB `coreutils` en `dist/packages/`. Instalar ese DEB con
+APT sí reemplaza los comandos globales; la acción `--apply` no usa el DEB ni APT.
 
 ## Opciones
 
 | Opción | Alias | Descripción |
 |---|---|---|
-| `--check` | — | Comprueba si está instalada esta compilación y muestra su versión |
-| `--status` | — | Muestra la versión instalada o `missing` |
-| `--plan` | — | Consulta la versión estable y describe el paquete que se generaría |
-| `--package` | — | Descarga, verifica, compila y genera el `.deb` sin instalarlo |
-| `--apply` | — | Genera el `.deb` e instala/actualiza con APT |
+| `--check` | — | Comprueba si existe la instalación de usuario y muestra su versión |
+| `--status` | — | Muestra la versión local activa o `missing` |
+| `--plan` | — | Consulta la versión estable y describe el destino de la acción |
+| `--package` | — | Descarga, verifica, compila y genera el DEB global sin instalarlo |
+| `--apply` | — | Instala o actualiza para el usuario actual; no requiere root |
 | `--version X.Y[.Z]` | — | Fija una versión disponible en el servidor de GNU |
 | `--jobs N` | — | Limita el paralelismo de compilación |
 | `--help` | `-h` | Muestra la ayuda |
 
-La versión del paquete DEB agrega la revisión `99rafex1` a la versión upstream
-para que APT la distinga de una compilación normal de la distribución.
+La revisión del DEB se llama `99rafex1` para distinguirlo de una compilación de
+la distribución.
 
 ## Variables de entorno
 
 | Variable | Predeterminado | Descripción |
 |---|---|---|
-| `COREUTILS_DEB_DIR` | `<repo>/dist/packages` | Directorio absoluto para guardar el `.deb` |
-| `COREUTILS_JOBS` | Procesadores disponibles, máximo 8 | Número de procesos de compilación; `--jobs` tiene prioridad |
+| `COREUTILS_LOCAL_ROOT` | `~/.local/opt/gnu-coreutils` | Raíz de las versiones compiladas para el usuario |
+| `COREUTILS_BIN_DIR` | `~/.local/bin` | Directorio de enlaces de comandos locales |
+| `COREUTILS_DEB_DIR` | `<repo>/dist/packages` | Directorio absoluto para guardar el DEB global |
+| `COREUTILS_JOBS` | Procesadores disponibles, máximo 8 | Procesos de compilación; `--jobs` tiene prioridad |
 
 La versión indicada con `--version` prevalece sobre la resolución automática de
 la última versión. `--jobs N` prevalece sobre `COREUTILS_JOBS`.
 
 ## Ejemplos
 
-Generar el paquete estable más reciente sin instalarlo:
+Instalar la versión estable para el usuario actual, sin `sudo`:
 
 ```bash
-just package-gnu-coreutils
+just install-gnu-coreutils --apply
 ```
 
-Instalar o actualizar el paquete estable:
+Actualizar la instalación local:
 
 ```bash
 just update-gnu-coreutils
 ```
 
-Fijar versión, salida y paralelismo:
+Generar el DEB global sin instalarlo:
 
 ```bash
-COREUTILS_DEB_DIR="$HOME/packages" COREUTILS_JOBS=4 \
-  just install-gnu-coreutils --package --version 9.12
+just package-gnu-coreutils
 ```
 
-Instalar el `.deb` generado manualmente:
+Elegir la versión, rutas locales y paralelismo:
 
 ```bash
-sudo apt-get install ./dist/packages/coreutils_9.12-99rafex1_amd64.deb
+COREUTILS_LOCAL_ROOT="$HOME/.local/opt/gnu-coreutils" \
+COREUTILS_BIN_DIR="$HOME/.local/bin" COREUTILS_JOBS=4 \
+  just install-gnu-coreutils --apply --version 9.12
 ```
 
 ## Protecciones de seguridad
 
-- Descarga por HTTPS desde el servidor oficial de GNU.
-- Comprueba la firma OpenPGP del tarball con el keyring de GNU y una huella completa fijada.
-- Construye en un directorio temporal y crea el paquete sin ejecutar `make install` sobre el sistema.
-- El paquete declara `Essential: yes` y usa el nombre Debian `coreutils`, así APT actualiza el paquete dueño de los comandos en lugar de instalar archivos competidores.
-- Reemplaza comandos esenciales del sistema como `ls`, `cp`, `rm`, `mv` y `chmod`; si la instalación se interrumpe o el paquete resulta incompatible, tareas administrativas pueden fallar.
-- Aísla manuales Info, catálogos y bibliotecas auxiliares en rutas propias.
-- Una actualización posterior de los repositorios puede reinstalar la compilación de la distribución. Vuelve a ejecutar `just update-gnu-coreutils` para recuperar el release upstream.
-- `--package` no requiere root; `--apply` delega la instalación a APT y requiere privilegios administrativos.
+- Descarga por HTTPS y verifica la firma del tarball con una huella OpenPGP fijada.
+- `--apply` rechaza ejecutarse como root y solo escribe bajo las rutas locales configuradas.
+- Mantiene cada versión compilada en su propio directorio y apunta `~/.local/bin` a ella.
+- No modifica `/usr/bin`, el paquete `coreutils` de Debian ni la configuración del shell.
+- `--package` solo crea el DEB. Si se instala manualmente con APT, reemplaza de forma global el paquete esencial `coreutils`.
 
 ## Fallos conocidos
+
+### `los comandos locales todavía muestran la versión de Debian`
+
+**Causa:** `~/.local/bin` no aparece antes de `/usr/bin` en `PATH`, o Bash conserva una ruta cacheada.
+
+**Solución:** antepone `~/.local/bin` a `PATH` y ejecuta `hash -r` en Bash.
 
 ### `la firma OpenPGP del tarball no es válida`
 
@@ -137,28 +144,15 @@ sudo apt-get install ./dist/packages/coreutils_9.12-99rafex1_amd64.deb
 
 **Solución:** instala `build-essential`, `gettext`, `gnupg`, `gawk`, `perl`, `xz-utils` y `curl` desde APT y repite el comando.
 
-### `APT no pudo instalar el DEB generado`
-
-**Causa:** APT no pudo resolver dependencias o no se completó la autenticación administrativa.
-
-**Solución:** revisa el error de APT y ejecuta `sudo apt-get install <ruta-al-deb>`.
-
-### `APT reemplazó GNU Coreutils upstream con su propia versión`
-
-**Causa:** el paquete se llama `coreutils` y las actualizaciones de la distribución pueden instalar otra versión del mismo paquete.
-
-**Solución:** vuelve a ejecutar `just update-gnu-coreutils` después de actualizar el sistema.
-
 ## Changelog
 
 ### [Unreleased]
 
 - Sin cambios pendientes.
 
-### v1.0.0 — 2026-12-15
+### v2.0.0 — 2026-12-15
 
-**feat:** crear e instalar GNU Coreutils reciente como paquete `.deb` para Debian.
+**feat:** instalar los comandos de GNU Coreutils solo para el usuario actual.
 
-- Verificar releases con OpenPGP.
-- Construir `coreutils` como actualización del paquete Debian, usando los nombres originales de los comandos.
-- Mantener manuales Info, traducciones y biblioteca auxiliar en rutas separadas.
+- Enlazar los nombres originales desde `~/.local/bin` y conservar intacta la instalación global.
+- Mantener la generación opcional del DEB global.

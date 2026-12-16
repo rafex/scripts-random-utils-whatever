@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# v1.0.0 — Construye, empaqueta e instala GNU Coreutils con los nombres originales.
+# v2.0.0 — Instala los comandos originales en el espacio del usuario; permite generar un DEB.
 set -Eeuo pipefail
 umask 077
 
@@ -10,6 +10,8 @@ ACTION='--check'
 VERSION=''
 JOBS=''
 DEB_DIR="${COREUTILS_DEB_DIR:-$REPO_ROOT/dist/packages}"
+LOCAL_ROOT="${COREUTILS_LOCAL_ROOT:-${HOME:-}/.local/opt/gnu-coreutils}"
+LOCAL_BIN_DIR="${COREUTILS_BIN_DIR:-${HOME:-}/.local/bin}"
 GNU_BASE='https://ftp.gnu.org/gnu/coreutils'
 GNU_KEYRING_URL='https://ftp.gnu.org/gnu/gnu-keyring.gpg'
 GNU_SIGNING_FINGERPRINT='6C37DC12121A5006BC1DB804DF6FD971306037D9'
@@ -28,10 +30,9 @@ Uso:
   install_gnu_coreutils_linux.sh --package [--version X.Y[.Z]] [--jobs N]
   install_gnu_coreutils_linux.sh --apply [--version X.Y[.Z]] [--jobs N]
 
-Descarga la versión estable más reciente de GNU Coreutils, verifica su firma,
-construye un paquete DEB que reemplaza los comandos del paquete Debian coreutils.
---package solo genera el DEB; --apply también lo instala con APT.
-COREUTILS_DEB_DIR y COREUTILS_JOBS permiten cambiar salida y paralelismo.
+Descarga y verifica Coreutils. --apply instala los comandos en ~/.local/bin
+para este usuario; no modifica /usr/bin. --package solo genera un DEB global.
+COREUTILS_LOCAL_ROOT, COREUTILS_BIN_DIR y COREUTILS_JOBS permiten configurar rutas.
 EOF
 }
 
@@ -76,8 +77,15 @@ validate_environment() {
   . /etc/os-release
   [[ "${ID:-}" == debian || " ${ID_LIKE:-} " == *' debian '* ]] ||
     die "se requiere Debian o una distribución compatible con APT (actual: ${ID:-desconocida})"
-  [[ "$DEB_DIR" == /* ]] || die 'COREUTILS_DEB_DIR debe ser una ruta absoluta'
-  [[ ! -L "$DEB_DIR" ]] || die "no se acepta una ruta de salida simbólica: $DEB_DIR"
+  if [[ "$ACTION" == --package ]]; then
+    [[ "$DEB_DIR" == /* ]] || die 'COREUTILS_DEB_DIR debe ser una ruta absoluta'
+    [[ ! -L "$DEB_DIR" ]] || die "no se acepta una ruta de salida simbólica: $DEB_DIR"
+  fi
+  if [[ "$ACTION" == --apply ]]; then
+    [[ "$EUID" -ne 0 ]] || die '--apply instala en el usuario actual; no lo ejecutes con sudo'
+    [[ "$LOCAL_ROOT" == /* && "$LOCAL_BIN_DIR" == /* ]] ||
+      die 'COREUTILS_LOCAL_ROOT y COREUTILS_BIN_DIR deben ser rutas absolutas'
+  fi
   command -v dpkg >/dev/null 2>&1 || die 'dpkg no está disponible'
   command -v dpkg-deb >/dev/null 2>&1 || die 'dpkg-deb no está disponible'
   command -v dpkg-query >/dev/null 2>&1 || die 'dpkg-query no está disponible'
@@ -102,40 +110,32 @@ resolve_version() {
     die "no se pudo resolver una versión estable: ${VERSION:-vacía}"
 }
 
-package_status() {
-  local status version
-  status="$(dpkg-query -W -f='${Status}' "$PACKAGE" 2>/dev/null || true)"
-  version="$(installed_version 2>/dev/null || true)"
-  [[ "$status" == 'install ok installed' && "$version" == *-"$DEBIAN_REVISION" ]]
-}
-
-installed_version() {
-  dpkg-query -W -f='${Version}\n' "$PACKAGE" 2>/dev/null
-}
-
 show_status() {
-  if package_status; then
-    printf '%s=%s\n' "$PACKAGE" "$(installed_version)"
-    printf 'binario=%s\n' "$(command -v ls 2>/dev/null || printf 'ausente en PATH')"
-  else
-    printf '%s=missing\n' "$PACKAGE"
-    return 1
-  fi
+  local ls_bin resolved version
+  ls_bin="$LOCAL_BIN_DIR/ls"
+  [[ -x "$ls_bin" ]] || { printf 'GNU Coreutils local=missing\n'; return 1; }
+  resolved="$(readlink -f -- "$ls_bin" 2>/dev/null || true)"
+  case "$resolved" in
+    "$LOCAL_ROOT"/*/bin/ls) ;;
+    *) printf 'GNU Coreutils local=missing\n'; return 1 ;;
+  esac
+  version="${resolved#"$LOCAL_ROOT"/}"
+  version="${version%%/*}"
+  printf 'GNU Coreutils local=%s\n' "$version"
+  printf 'binario=%s\n' "$ls_bin"
 }
 
 check_build_tools() {
   local tool
-  for tool in awk curl gcc gawk gpg gpgv grep install make mkdir msgfmt msgmerge mv perl rm sed sort tar xgettext xz; do
+  for tool in awk cp curl gcc gawk gpg gpgv grep install ln make mkdir msgfmt msgmerge mv perl readlink rm sed sort tar xgettext xz; do
     command -v "$tool" >/dev/null 2>&1 || die "falta la dependencia de compilación: $tool"
   done
   command -v dpkg-deb >/dev/null 2>&1 || die 'dpkg-deb no está disponible'
 }
 
-build_package() {
+build_coreutils() {
   local arch libc_version jobs source archive signature keyring fingerprint stage deb_name deb_path
-  arch="$(dpkg --print-architecture)"
-  libc_version="$(dpkg-query -W -f='${Version}\n' "libc6:$arch" 2>/dev/null)" ||
-    die 'no se pudo obtener la versión de libc6 para declarar las dependencias del DEB'
+  local configure_prefix staged_prefix version_root binary binary_name
   jobs="${JOBS:-${COREUTILS_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || printf '1')}}"
   [[ "$jobs" =~ ^[1-9][0-9]*$ ]] || die 'COREUTILS_JOBS debe ser un entero positivo'
   ((jobs <= 8)) || jobs=8
@@ -144,9 +144,19 @@ build_package() {
   signature="${archive}.sig"
   source="$TEMP_DIR/coreutils-${VERSION}"
   keyring="$TEMP_DIR/gnu-keyring.gpg"
-  stage="$TEMP_DIR/package-root"
-  deb_name="${PACKAGE}_${VERSION}-${DEBIAN_REVISION}_${arch}.deb"
-  deb_path="$TEMP_DIR/$deb_name"
+  stage="$TEMP_DIR/install-root"
+  if [[ "$ACTION" == --package ]]; then
+    arch="$(dpkg --print-architecture)"
+    libc_version="$(dpkg-query -W -f='${Version}\n' "libc6:$arch" 2>/dev/null)" ||
+      die 'no se pudo obtener la versión de libc6 para declarar las dependencias del DEB'
+    configure_prefix='/usr'
+    mkdir -p -- "$stage/DEBIAN" "$DEB_DIR"
+  else
+    version_root="$LOCAL_ROOT/$VERSION"
+    configure_prefix="$version_root"
+    mkdir -p -- "$stage$configure_prefix" "$LOCAL_BIN_DIR"
+  fi
+  staged_prefix="$stage$configure_prefix"
 
   info "descargando GNU Coreutils $VERSION desde ftp.gnu.org"
   curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 \
@@ -164,22 +174,38 @@ build_package() {
     die 'la firma OpenPGP del tarball no es válida'
 
   tar -xJf "$TEMP_DIR/$archive" -C "$TEMP_DIR" || die 'no se pudo extraer el tarball'
-  mkdir -p -- "$TEMP_DIR/build" "$stage/DEBIAN" "$DEB_DIR"
-  info "configurando los nombres originales y construyendo en $jobs procesos"
+  mkdir -p -- "$TEMP_DIR/build"
+  info "configurando Coreutils $VERSION en $jobs procesos"
   (
     umask 022
     cd "$TEMP_DIR/build"
-    "$source/configure" --prefix=/usr \
-      --infodir=/usr/share/info/gnu-coreutils-prefixed \
-      --libexecdir=/usr/libexec/gnu-coreutils-prefixed \
-      --localedir=/usr/share/locale/gnu-coreutils-prefixed --without-openssl \
+    "$source/configure" --prefix="$configure_prefix" \
+      --infodir="$configure_prefix/share/info" \
+      --libexecdir="$configure_prefix/libexec/coreutils" \
+      --localedir="$configure_prefix/share/locale" --without-openssl \
       --disable-acl --disable-libcap --without-selinux
     make -j "$jobs"
     make DESTDIR="$stage" install
   ) || die 'falló la compilación o instalación en el área temporal'
 
-  [[ -x "$stage/usr/bin/ls" && -x "$stage/usr/bin/cp" && -x "$stage/usr/bin/rm" ]] ||
+  [[ -x "$staged_prefix/bin/ls" && -x "$staged_prefix/bin/cp" && -x "$staged_prefix/bin/rm" ]] ||
     die 'la instalación temporal no contiene los comandos GNU esperados'
+  if [[ "$ACTION" == --apply ]]; then
+    mkdir -p -- "$version_root"
+    cp -a -- "$staged_prefix/." "$version_root/"
+    for binary in "$version_root"/bin/*; do
+      [[ -x "$binary" ]] || continue
+      binary_name="${binary##*/}"
+      ln -sfn -- "$binary" "$LOCAL_BIN_DIR/$binary_name" ||
+        die "no se pudo activar el comando local: $binary_name"
+    done
+    printf 'Instalado GNU Coreutils %s en %s\n' "$VERSION" "$version_root"
+    printf 'Comandos locales enlazados en %s\n' "$LOCAL_BIN_DIR"
+    return
+  fi
+
+  deb_name="${PACKAGE}_${VERSION}-${DEBIAN_REVISION}_${arch}.deb"
+  deb_path="$TEMP_DIR/$deb_name"
   install -d -m 0755 "$stage/DEBIAN" "$stage/usr/share/doc/$PACKAGE"
   install -m 0644 "$source/COPYING" "$stage/usr/share/doc/$PACKAGE/copyright"
   cat > "$stage/DEBIAN/control" <<EOF
@@ -203,17 +229,6 @@ EOF
   printf 'Paquete generado: %s/%s\n' "$DEB_DIR" "$deb_name"
 }
 
-install_package() {
-  local package_file="$1"
-  command -v apt-get >/dev/null 2>&1 || die 'apt-get no está disponible'
-  if ((EUID == 0)); then
-    apt-get install -y "$package_file"
-  else
-    command -v sudo >/dev/null 2>&1 || die 'sudo es necesario para instalar el paquete'
-    sudo apt-get install -y "$package_file"
-  fi
-}
-
 main() {
   parse_args "$@"
   validate_environment
@@ -232,21 +247,17 @@ main() {
       deb_name="${PACKAGE}_${VERSION}-${DEBIAN_REVISION}_${arch}.deb"
       info "versión estable objetivo: $VERSION (https://ftp.gnu.org/gnu/coreutils/)"
       info 'verificar firma OpenPGP con huella fijada de Pádraig Brady'
-      info 'construir un DEB coreutils que reemplazará ls, cp, rm y las demás utilidades GNU'
-      info "salida: $DEB_DIR/$deb_name"
+      if [[ "$ACTION" == --package ]]; then
+        info 'generar un DEB que se instala globalmente como paquete coreutils'
+        info "salida: $DEB_DIR/$deb_name"
+      else
+        info "instalar solo para $USER en $LOCAL_BIN_DIR y dejar intactos los comandos globales"
+      fi
       [[ "$ACTION" != --plan ]] || exit 0
       check_build_tools
-      if [[ "$ACTION" == --apply && "$EUID" -ne 0 ]]; then
-        command -v sudo >/dev/null 2>&1 || die 'sudo es necesario para --apply'
-        sudo -v || die 'no se pudo autenticar con sudo'
-      fi
       TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/gnu-coreutils.XXXXXX")"
       trap cleanup EXIT
-      build_package
-      if [[ "$ACTION" == --apply ]]; then
-        install_package "$DEB_DIR/$deb_name" || die 'APT no pudo instalar el DEB generado'
-        printf 'Instalado: GNU Coreutils %s con los nombres originales (ls, cp, rm, etc.)\n' "$VERSION"
-      fi
+      build_coreutils
       ;;
   esac
 }

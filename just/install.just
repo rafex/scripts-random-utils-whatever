@@ -457,15 +457,15 @@ configure-i3lock-fingerprint *args:
 install-oras *args:
     bash scripts/install/install_oras_unix.sh {{args}}
 
-# Construir el DEB más reciente que reemplaza Debian Coreutils
+# Instalar o actualizar GNU Coreutils solo para el usuario actual
 # Uso: just install-gnu-coreutils --plan|--package|--apply
 install-gnu-coreutils *args:
     bash scripts/install/install_gnu_coreutils_linux.sh {{args}}
 
-# Actualizar GNU Coreutils al release estable actual y reinstalar su DEB
+# Actualizar GNU Coreutils en ~/.local/bin sin modificar los comandos globales
 update-gnu-coreutils *args:
     bash scripts/install/install_gnu_coreutils_linux.sh --apply {{args}}
 
-# Construir solo el DEB de reemplazo sin instalarlo
+# Generar el DEB de reemplazo global sin instalarlo
 package-gnu-coreutils *args:
     bash scripts/install/install_gnu_coreutils_linux.sh --package {{args}}
