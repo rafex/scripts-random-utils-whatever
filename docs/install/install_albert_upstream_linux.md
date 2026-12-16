@@ -1,6 +1,6 @@
 ---
 title: install_albert_upstream_linux.sh
-description: Compila Albert v35.1.0 upstream en el espacio del usuario cuando el paquete OBS tiene dependencias incumplidas.
+description: Compila Albert v35.1.0 upstream en el espacio del usuario y lo configura como launcher principal de i3.
 tags:
   - instalación
   - albert
@@ -11,8 +11,10 @@ tags:
 
 Compila la etiqueta oficial `v35.1.0` de Albert y coloca el resultado bajo
 `~/.local` (binario, librería, plugins y recursos), sin tocar el paquete de
-APT que gestiona [install_albert_linux.sh](install_albert_linux.md) ni
-iniciar Albert automáticamente.
+APT que gestiona [install_albert_linux.sh](install_albert_linux.md). Con
+`--i3-shortcut`, configura Albert en `Super+Space`, conserva Ulauncher como
+alternativa en `Super+U`, inicia Albert en la sesión actual y deja la
+configuración lista para futuras sesiones de i3.
 
 Alternativa a `install_albert_linux.sh` cuando el paquete publicado en el
 repositorio OBS oficial tiene dependencias que Debian sid todavía no
@@ -68,11 +70,11 @@ provistos por `qt6-base-dev`.
 just install-albert-upstream --check
 just install-albert-upstream --plan
 just install-albert-upstream --apply
+just install-albert-upstream --apply --i3-shortcut
 just install-albert-upstream --status
 ```
 
-El perfil ThinkPad conserva Ulauncher como único launcher. Albert puede
-compilarse e instalarse, pero no se integra en i3 ni reemplaza `Super+Space`.
+En el perfil ThinkPad, `Super+Space` abre Albert y `Super+U` abre Ulauncher.
 
 ## Opciones
 
@@ -81,6 +83,7 @@ compilarse e instalarse, pero no se integra en i3 ni reemplaza `Super+Space`.
 | `--check` | — | Comprueba Debian, dependencias y rutas sin modificar (default). |
 | `--plan` | — | Muestra origen, commit, rutas y paquetes faltantes sin escribir. |
 | `--apply` | — | Instala dependencias faltantes, clona/actualiza las fuentes, compila e instala en `~/.local`. |
+| `--i3-shortcut` | — | Solo junto con `--apply`: agrega el bloque administrado de Albert, usa `Super+Space` para abrirlo, recarga i3 e inicia Albert. Ulauncher queda en `Super+U`. |
 | `--status` | — | Muestra versión, commit local e i3 sin modificar. |
 | `--help` | `-h` | Muestra la ayuda. |
 
@@ -103,10 +106,11 @@ just install-albert-upstream --plan
 just install-albert-upstream --apply
 ```
 
-### Con atajo de prueba en i3
+### Instalar y probar desde i3
 
 ```bash
-just install-albert-upstream --apply
+just install-albert-upstream --apply --i3-shortcut
+# En i3: Super+Space abre Albert; Super+U abre Ulauncher.
 ```
 
 ### Comprobación posterior
@@ -131,9 +135,12 @@ just install-albert-upstream --status
 - Instala exclusivamente bajo `~/.local` (vía `CMAKE_INSTALL_PREFIX`);
   nunca toca `/usr`, el paquete de APT que gestiona
   `install_albert_linux.sh`, ni ningún archivo fuera de ese árbol.
-- No modifica i3 ni instala atajos; Ulauncher conserva la propiedad de los
-  atajos de launcher.
-- No inicia Albert automáticamente.
+- Sin `--i3-shortcut`, no modifica i3 ni inicia Albert.
+- `--i3-shortcut` solo administra su bloque marcado, respalda el archivo
+  i3 y rechaza modificarlo si `Super+Space` ya tiene otra asignación.
+- El bloque de i3 inicia Albert con el backend X11 (`--platform xcb`) en
+  cada sesión; `Super+Space` usa `albert toggle` para alternar su ventana.
+- `Super+U` queda para `ulauncher-toggle` como launcher alternativo.
 
 ## Fallos conocidos
 
@@ -168,11 +175,45 @@ día ambos quedan instalados, `~/.local/bin` suele resolver primero en
 `command -v albert` y ajusta `$PATH` u orden de instalación según
 convenga. Ninguno de los dos scripts desinstala al otro.
 
+### `Super+Space ya está asignado en i3`
+
+**Causa:** el instalador detectó una asignación existente fuera del bloque
+que administra para Albert.
+
+**Solución:** elige otro atajo manualmente o libera `Super+Space` en
+`~/.config/i3/config` y vuelve a ejecutar `--apply --i3-shortcut`.
+
+### `error while loading shared libraries: libalbert.so`
+
+**Causa:** el ejecutable no encuentra la biblioteca local instalada bajo
+`~/.local/lib`.
+
+**Solución:** vuelve a ejecutar `just install-albert-upstream --apply` para
+regenerar el RPATH e instalar el binario con la ruta relativa a `~/.local`.
+
 ## Changelog
 
 ### [Unreleased]
 
-- **feat:** compilación reproducible de Albert v35.1.0 upstream en
-  `~/.local`, con atajo de prueba opcional en i3 (mismo bloque que
-  `install_albert_linux.sh`), como alternativa cuando el paquete OBS
-  tiene dependencias incumplidas en Debian sid.
+### v1.2.0 — 2026-12-16
+
+**feat:** Albert pasa a ser el launcher principal del perfil i3 ThinkPad.
+
+- Asigna `Super+Space` a Albert y conserva Ulauncher en `Super+U`.
+- Migra el bloque de prueba anterior al bloque administrado de Albert.
+
+### v1.1.1 — 2026-12-16
+
+**fix:** configura el RPATH para las bibliotecas instaladas en `~/.local`.
+
+- Hace que Albert encuentre `libalbert` y sus plugins al ejecutarse fuera del
+  árbol de compilación.
+
+### v1.1.0 — 2026-12-16
+
+**feat:** configuración opcional de Albert para probarlo en i3.
+
+- Agrega `--i3-shortcut` con binding `Super+U` y autostart X11, sin cambiar
+  el launcher principal `Super+Space`.
+- Inicia Albert en la sesión actual y respalda la configuración i3 antes de
+  modificarla.

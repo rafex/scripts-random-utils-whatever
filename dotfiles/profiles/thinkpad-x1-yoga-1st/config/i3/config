@@ -2,7 +2,6 @@
 # === Variables y comandos comunes ===
 set $mod Mod4
 set $term alacritty
-set $launcher ulauncher-toggle
 set $laptop_menu ~/.local/bin/rafex-ratmenu.sh
 set $browser_search ~/.local/bin/rafex-browser-search.sh
 
@@ -30,6 +29,7 @@ smart_gaps on
 exec_always --no-startup-id xrdb -merge ~/.Xresources
 # BEGIN rafex ulauncher default
 exec --no-startup-id systemctl --user start ulauncher.service
+bindsym $mod+u exec --no-startup-id ulauncher-toggle
 # END rafex ulauncher default
 # >>> rafex-i3-workspace-usage managed >>>
 # La unidad recibe el socket de la sesión actual; no se habilita fuera de i3.
@@ -99,7 +99,6 @@ floating_modifier $mod
 tiling_drag modifier titlebar
 bindsym $mod+Return exec $term
 bindsym $mod+q kill
-bindsym $mod+space exec --no-startup-id $launcher
 bindsym $mod+Tab exec --no-startup-id rofi -show window -show-icons
 bindsym $mod+Shift+Tab focus next
 
@@ -218,3 +217,9 @@ bindsym $mod+r mode "resize"
 # === Barra (única inclusión, siempre al final) ===
 # La barra activa es la última inclusión para que el orden sea determinista.
 include ~/.config/i3/rafex-bar-active.conf
+
+# BEGIN rafex albert default
+# Albert es el launcher principal; Ulauncher queda como alternativa en Super+U.
+exec --no-startup-id ~/.local/bin/albert --platform xcb
+bindsym $mod+space exec --no-startup-id ~/.local/bin/albert toggle
+# END rafex albert default

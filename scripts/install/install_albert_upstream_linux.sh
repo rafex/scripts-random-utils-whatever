@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# v1.0.1 — Compila Albert v35.1.0 upstream en el espacio del usuario.
+# v1.2.0 — Fija el RPATH y configura Albert como launcher principal de i3.
 #
 # Alternativa a install_albert_linux.sh (repositorio OBS): en el momento de
 # escribir este script, la build de Albert publicada en OBS para
@@ -20,6 +20,12 @@ SOURCE_DIR="$DATA_ROOT/$VERSION-src"
 BUILD_DIR="$SOURCE_DIR/build"
 INSTALL_PREFIX="$HOME/.local"
 BIN_TARGET="$INSTALL_PREFIX/bin/albert"
+I3_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/i3/config"
+I3_BEGIN='# BEGIN rafex albert default'
+I3_END='# END rafex albert default'
+I3_LEGACY_BEGIN='# BEGIN rafex albert test'
+I3_LEGACY_END='# END rafex albert test'
+CONFIGURE_I3=0
 chosen=false
 
 # Mismo paquete de dependencias que el Dockerfile de CI oficial
@@ -51,12 +57,14 @@ die() { echo -e "${RED}${BOLD}✗ ERROR:${RESET} $*" >&2; exit 1; }
 usage() {
   cat <<'EOF'
 Uso:
-  install_albert_upstream_linux.sh --check|--plan|--apply|--status
+  install_albert_upstream_linux.sh --check|--plan|--apply [--i3-shortcut]|--status
 
 Opciones:
   --check         comprobar Debian, dependencias y rutas sin modificar (default)
   --plan          mostrar compilación y binario previstos
   --apply         instalar dependencias, compilar v35.1.0 e instalar en ~/.local
+  --i3-shortcut   junto con --apply, configura Super+Space para Albert,
+                  conserva Ulauncher en Super+U y lo inicia en esta sesión
   --status        mostrar versión y commit sin modificar
   --help          mostrar esta ayuda
 
@@ -71,11 +79,15 @@ parse_args() {
       --check|--plan|--apply|--status)
         [[ "$chosen" == false ]] || die 'Selecciona una sola acción'
         ACTION=${1#--}; chosen=true ;;
+      --i3-shortcut) CONFIGURE_I3=1 ;;
       --help|-h) usage; exit 0 ;;
       *) die "opción desconocida: $1" ;;
     esac
     shift
   done
+  if (( CONFIGURE_I3 )) && [[ "$ACTION" != apply ]]; then
+    die '--i3-shortcut solo se admite junto con --apply'
+  fi
 }
 
 require_base() {
@@ -117,7 +129,11 @@ show_status() {
   if [[ -d "$SOURCE_DIR/.git" ]]; then
     printf 'commit: %s\n' "$(git -C "$SOURCE_DIR" rev-parse --short HEAD)"
   fi
-  printf '%s\n' 'i3: sin integración; Ulauncher es el launcher administrado'
+  if [[ -f "$I3_CONFIG" ]] && grep -Fq "$I3_BEGIN" "$I3_CONFIG"; then
+    printf '%s\n' 'i3: Albert principal en Super+Space; Ulauncher alternativo en Super+U'
+  else
+    printf '%s\n' 'i3: sin integración de Albert; Ulauncher conserva su configuración actual'
+  fi
   if package_installed albert; then
     warn "el paquete albert de APT también está instalado; ~/.local/bin suele ir antes en \$PATH"
   fi
@@ -130,7 +146,89 @@ show_plan() {
   printf 'instalación: cmake --install (prefix %s)\n' "$INSTALL_PREFIX"
   printf 'binario: %s\n' "$BIN_TARGET"
   printf 'dependencias APT faltantes: %s\n' "$(show_missing_packages)"
-  printf '%s\n' "No iniciará Albert, no tocará la configuración de i3 ni \$mod+space y no ejecutará sudo fuera de APT."
+  if (( CONFIGURE_I3 )); then
+    printf 'i3: %s (Albert en Super+Space; Ulauncher en Super+U)\n' "$I3_CONFIG"
+  else
+    printf '%s\n' 'i3: no se modifica.'
+  fi
+  printf '%s\n' 'No ejecutará sudo fuera de APT.'
+}
+
+configure_i3_shortcut() {
+  local temporary backup stamp
+  [[ -f "$I3_CONFIG" ]] || die "no existe la configuración de i3: $I3_CONFIG"
+
+  temporary="$(mktemp "${I3_CONFIG}.albert.XXXXXX")"
+  if ! awk \
+    -v begin="$I3_BEGIN" -v end="$I3_END" \
+    -v legacy_begin="$I3_LEGACY_BEGIN" -v legacy_end="$I3_LEGACY_END" '
+    $0 == begin || $0 == legacy_begin {
+      if (inside) exit 2
+      inside=1
+      marker=$0
+      next
+    }
+    $0 == end || $0 == legacy_end {
+      if (!inside || (marker == begin && $0 != end) || (marker == legacy_begin && $0 != legacy_end)) exit 2
+      inside=0
+      marker=""
+      next
+    }
+    !inside { print }
+    END { if (inside) exit 2 }
+  ' "$I3_CONFIG" > "$temporary"; then
+    rm -f -- "$temporary"
+    die 'los marcadores existentes de Albert en i3 están incompletos o duplicados'
+  fi
+
+  if grep -Fq "bindsym \$mod+space " "$temporary"; then
+    rm -f -- "$temporary"
+    die 'Super+Space ya está asignado fuera del bloque de Albert; no se sobrescribió el atajo existente'
+  fi
+
+  {
+    cat "$temporary"
+    cat <<EOF
+
+$I3_BEGIN
+# Albert es el launcher principal; Ulauncher queda como alternativa en Super+U.
+exec --no-startup-id $BIN_TARGET --platform xcb
+bindsym \$mod+space exec --no-startup-id $BIN_TARGET toggle
+$I3_END
+EOF
+  } > "${temporary}.new"
+  chmod --reference="$I3_CONFIG" "${temporary}.new"
+  command -v i3 >/dev/null 2>&1 || {
+    rm -f -- "$temporary" "${temporary}.new"
+    die 'i3 no está instalado; no se puede validar el atajo de prueba'
+  }
+  if ! i3 -C -c "${temporary}.new" >/dev/null; then
+    rm -f -- "$temporary" "${temporary}.new"
+    die 'la configuración temporal de i3 no es válida; no se modificó la configuración activa'
+  fi
+  stamp="$(date +%Y%m%d_%H%M%S)"
+  backup="${I3_CONFIG}.bak.${stamp}"
+  cp -a -- "$I3_CONFIG" "$backup"
+  mv -- "${temporary}.new" "$I3_CONFIG"
+  rm -f -- "$temporary"
+  ok "Albert configurado en Super+Space (respaldo: $backup)"
+}
+
+start_albert() {
+  if pgrep -u "$UID" -x albert >/dev/null 2>&1; then
+    info 'Albert ya está ejecutándose'
+    return 0
+  fi
+  [[ -n "${DISPLAY:-}" ]] || die 'DISPLAY no está definido; no se puede abrir Albert en esta sesión gráfica'
+  "$BIN_TARGET" --platform xcb >/dev/null 2>&1 &
+  for _ in {1..30}; do
+    if pgrep -u "$UID" -x albert >/dev/null 2>&1; then
+      ok 'Albert está ejecutándose en la sesión gráfica'
+      return 0
+    fi
+    sleep 1
+  done
+  die 'Albert no permaneció activo; ejecútalo en una terminal con ~/.local/bin/albert --platform xcb para ver el error'
 }
 
 prepare_source() {
@@ -150,14 +248,16 @@ prepare_source() {
   commit=$(git -C "$SOURCE_DIR" rev-parse HEAD)
   [[ "$commit" == "$EXPECTED_COMMIT" ]] || die "commit inesperado para $VERSION: $commit"
   info 'sincronizando submódulos (i18n, lib/QHotkey, lib/QNotification, plugins/*)'
-  git -C "$SOURCE_DIR" submodule update --init --recursive --depth 1
+  git -C "$SOURCE_DIR" -c "submodule.fetchJobs=$(nproc)" \
+    submodule update --init --recursive --depth 1
   ok "fuentes verificadas: $VERSION ($EXPECTED_COMMIT)"
 }
 
 build_albert() {
   cmake -S "$SOURCE_DIR" -B "$BUILD_DIR" \
     -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_INSTALL_PREFIX="$INSTALL_PREFIX"
+    -DCMAKE_INSTALL_PREFIX="$INSTALL_PREFIX" \
+    "-DCMAKE_INSTALL_RPATH=\$ORIGIN/../lib;\$ORIGIN/.."
   cmake --build "$BUILD_DIR" -j"$(nproc)"
   [[ -x "$BUILD_DIR/bin/albert" ]] || die 'la compilación no produjo build/bin/albert'
 }
@@ -196,6 +296,13 @@ main() {
       prepare_source
       build_albert
       install_albert
+      if (( CONFIGURE_I3 )); then
+        configure_i3_shortcut
+        if command -v i3-msg >/dev/null 2>&1 && pgrep -x i3 >/dev/null 2>&1; then
+          i3-msg reload >/dev/null
+        fi
+        start_albert
+      fi
       ;;
   esac
 }

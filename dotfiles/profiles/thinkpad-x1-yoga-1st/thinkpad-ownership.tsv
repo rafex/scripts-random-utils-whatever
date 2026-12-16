@@ -14,7 +14,8 @@ openbox.clipboard|install-clipboard|~/.config/openbox/autostart#rafex-clipboard|
 i3.picom-service|install-picom-user-service|~/.config/i3/config#rafex-picom-service|rafex-picom.service|i3 -C -c ~/.config/i3/config|Dex y ejecutables upstream|managed-block
 i3.workspace-usage|install-i3-workspace-usage|~/.config/i3/config#rafex-i3-workspace-usage|rafex-i3-workspace-usage.service|i3 -C -c ~/.config/i3/config|no registra títulos ni afecta Openbox|managed-block
 i3.bar-include|i3-bar-profile|~/.config/i3/config#rafex-bar-active-include|rafex-bar-active.conf|i3 -C -c ~/.config/i3/config|bloque bar manual|managed-include
-i3.launcher|install-ulauncher|~/.config/i3/config#rafex-ulauncher|ulauncher.service|i3 -C -c ~/.config/i3/config|Albert y Rofi como launcher|managed-block
+i3.launcher|install-ulauncher|~/.config/i3/config#rafex-ulauncher|ulauncher.service,Super+U|i3 -C -c ~/.config/i3/config|Ulauncher alternativo en Super+U; Albert principal en Super+Space|managed-block
+i3.albert|install-albert-upstream|~/.config/i3/config#rafex-albert-default|albert --platform xcb,Super+Space|i3 -C -c ~/.config/i3/config|Albert principal; Ulauncher alternativo en Super+U|managed-block
 i3.clipboard|install-clipboard|~/.config/i3/config#rafex-clipboard|clipboard-menu.sh|i3 -C -c ~/.config/i3/config|otros atajos|managed-block
 i3.control-panel|install-rafex-control-panel|~/.config/i3/config#rafex-control-panel|rafex-control-panel.sh|i3 -C -c ~/.config/i3/config|atajos ajenos|managed-block
 i3.autorotate|migrate-laptop|~/.config/i3/config#tablet-autorotation|autorotate-x1-yoga.sh|i3 -C -c ~/.config/i3/config|pantalla manual|managed-block
