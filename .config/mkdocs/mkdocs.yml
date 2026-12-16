@@ -56,6 +56,8 @@ nav:
       - backup_thinkpad_recovery_linux: backup/backup_thinkpad_recovery_linux.md
       - backup_thinkpad_restic_linux: backup/backup_thinkpad_restic_linux.md
       - sync_age_to_thinkpad_unix: backup/sync_age_to_thinkpad_unix.md
+  - Sincronización:
+      - project_sync_macos: sync/project_sync_macos.md
   - Desarrollo:
       - commons_deploy_verify_unix: dev/commons_deploy_verify_unix.md
       - deploy_configs_unix: dev/deploy_configs_unix.md

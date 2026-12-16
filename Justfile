@@ -12,6 +12,7 @@ import 'just/network.just'
 import 'just/display.just'
 import 'just/system.just'
 import 'just/backup.just'
+import 'just/sync.just'
 
 # Listar todas las tareas disponibles
 default:

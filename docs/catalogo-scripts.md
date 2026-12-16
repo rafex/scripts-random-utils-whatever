@@ -217,6 +217,7 @@ Este inventario se mantiene junto con los scripts. El validador documental compr
 | `scripts/system/firefoxos_flash_nightly_linux.sh` | Linux | firefoxos-flash-nightly | no | sí | alto | [doc](system/firefoxos_flash_nightly_linux.md) |
 | `scripts/system/firefoxos_hello_world_linux.sh` | Linux | firefoxos-hello-world | no | sí | bajo | [doc](system/firefoxos_hello_world_linux.md) |
 | `scripts/system/firefoxos_sms_bridge_linux.sh` | Linux | firefoxos-sms | no | sí | medio | [doc](system/firefoxos_sms_bridge_linux.md) |
+| `scripts/sync/project_sync_macos.py` | macOS | project-sync, install-project-sync | no | sí | medio | [doc](sync/project_sync_macos.md) |
 
 ## Documentos suplementarios
 
