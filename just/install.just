@@ -466,6 +466,10 @@ install-gnu-coreutils *args:
 update-gnu-coreutils *args:
     bash scripts/install/install_gnu_coreutils_linux.sh --apply {{args}}
 
+# Instalar/actualizar Coreutils local con ACL, xattr, libcap, SELinux, OpenSSL, GMP y systemd
+install-gnu-coreutils-compatible *args:
+    bash scripts/install/install_gnu_coreutils_linux.sh --apply --debian-compatible {{args}}
+
 # Generar el DEB de reemplazo global sin instalarlo
 package-gnu-coreutils *args:
     bash scripts/install/install_gnu_coreutils_linux.sh --package {{args}}

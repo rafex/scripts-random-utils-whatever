@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# v2.0.0 — Instala los comandos originales en el espacio del usuario; permite generar un DEB.
+# v2.1.0 — Añade una compilación local compatible con las integraciones de Debian.
 set -Eeuo pipefail
 umask 077
 
@@ -9,6 +9,7 @@ REPO_ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd)"
 ACTION='--check'
 VERSION=''
 JOBS=''
+DEBIAN_COMPATIBLE=false
 DEB_DIR="${COREUTILS_DEB_DIR:-$REPO_ROOT/dist/packages}"
 LOCAL_ROOT="${COREUTILS_LOCAL_ROOT:-${HOME:-}/.local/opt/gnu-coreutils}"
 LOCAL_BIN_DIR="${COREUTILS_BIN_DIR:-${HOME:-}/.local/bin}"
@@ -28,11 +29,12 @@ usage() {
 Uso:
   install_gnu_coreutils_linux.sh [--check|--status|--plan]
   install_gnu_coreutils_linux.sh --package [--version X.Y[.Z]] [--jobs N]
-  install_gnu_coreutils_linux.sh --apply [--version X.Y[.Z]] [--jobs N]
+  install_gnu_coreutils_linux.sh --apply [--debian-compatible] [--version X.Y[.Z]] [--jobs N]
 
 Descarga y verifica Coreutils. --apply instala los comandos en ~/.local/bin
 para este usuario; no modifica /usr/bin. --package solo genera un DEB global.
 COREUTILS_LOCAL_ROOT, COREUTILS_BIN_DIR y COREUTILS_JOBS permiten configurar rutas.
+--debian-compatible habilita ACL, xattr, libcap, SELinux, OpenSSL, GMP y systemd.
 EOF
 }
 
@@ -58,6 +60,9 @@ parse_args() {
         [[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || die '--jobs requiere un entero positivo'
         shift
         ;;
+      --debian-compatible)
+        DEBIAN_COMPATIBLE=true
+        ;;
       --help|-h) usage; exit 0 ;;
       *) die "opción desconocida: $1" ;;
     esac
@@ -67,6 +72,8 @@ parse_args() {
     die '--version solo se usa con --package o --apply'
   [[ -z "$JOBS" || "$ACTION" == --package || "$ACTION" == --apply ]] ||
     die '--jobs solo se usa con --package o --apply'
+  [[ "$DEBIAN_COMPATIBLE" == false || "$ACTION" == --apply || "$ACTION" == --plan ]] ||
+    die '--debian-compatible solo se usa con --apply o --plan'
 }
 
 validate_environment() {
@@ -133,9 +140,28 @@ check_build_tools() {
   command -v dpkg-deb >/dev/null 2>&1 || die 'dpkg-deb no está disponible'
 }
 
+check_debian_compat_dependencies() {
+  local package status
+  local missing=()
+  for package in libacl1-dev libattr1-dev libcap-dev libssl-dev libgmp-dev libsystemd-dev; do
+    status="$(dpkg-query -W -f='${Status}' "$package" 2>/dev/null || true)"
+    [[ "$status" == 'install ok installed' ]] || missing+=("$package")
+  done
+  status=''
+  for package in libselinux-dev libselinux1-dev; do
+    status="$(dpkg-query -W -f='${Status}' "$package" 2>/dev/null || true)"
+    [[ "$status" == 'install ok installed' ]] && break
+    status=''
+  done
+  [[ -n "$status" ]] || missing+=(libselinux-dev)
+  ((${#missing[@]} == 0)) ||
+    die "faltan dependencias para --debian-compatible; instala: sudo apt install ${missing[*]}"
+}
+
 build_coreutils() {
   local arch libc_version jobs source archive signature keyring fingerprint stage deb_name deb_path
   local configure_prefix staged_prefix version_root binary binary_name
+  local -a configure_features
   jobs="${JOBS:-${COREUTILS_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || printf '1')}}"
   [[ "$jobs" =~ ^[1-9][0-9]*$ ]] || die 'COREUTILS_JOBS debe ser un entero positivo'
   ((jobs <= 8)) || jobs=8
@@ -155,6 +181,13 @@ build_coreutils() {
     version_root="$LOCAL_ROOT/$VERSION"
     configure_prefix="$version_root"
     mkdir -p -- "$stage$configure_prefix" "$LOCAL_BIN_DIR"
+  fi
+  if [[ "$DEBIAN_COMPATIBLE" == true ]]; then
+    configure_features=(--enable-acl --enable-xattr --enable-libcap --with-selinux \
+      --with-openssl=yes --with-libgmp --with-systemd)
+  else
+    configure_features=(--disable-acl --disable-xattr --disable-libcap --without-selinux \
+      --without-openssl --without-libgmp --without-systemd)
   fi
   staged_prefix="$stage$configure_prefix"
 
@@ -182,8 +215,7 @@ build_coreutils() {
     "$source/configure" --prefix="$configure_prefix" \
       --infodir="$configure_prefix/share/info" \
       --libexecdir="$configure_prefix/libexec/coreutils" \
-      --localedir="$configure_prefix/share/locale" --without-openssl \
-      --disable-acl --disable-libcap --without-selinux
+      --localedir="$configure_prefix/share/locale" "${configure_features[@]}"
     make -j "$jobs"
     make DESTDIR="$stage" install
   ) || die 'falló la compilación o instalación en el área temporal'
@@ -252,9 +284,15 @@ main() {
         info "salida: $DEB_DIR/$deb_name"
       else
         info "instalar solo para $USER en $LOCAL_BIN_DIR y dejar intactos los comandos globales"
+        if [[ "$DEBIAN_COMPATIBLE" == true ]]; then
+          info 'habilitar ACL, xattr, libcap, SELinux, OpenSSL, GMP y systemd'
+        else
+          info 'compilar sin las integraciones opcionales de Debian'
+        fi
       fi
       [[ "$ACTION" != --plan ]] || exit 0
       check_build_tools
+      [[ "$DEBIAN_COMPATIBLE" == false ]] || check_debian_compat_dependencies
       TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/gnu-coreutils.XXXXXX")"
       trap cleanup EXIT
       build_coreutils

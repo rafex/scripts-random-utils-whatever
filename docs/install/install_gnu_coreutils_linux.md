@@ -39,6 +39,7 @@ sin modificar la instalación global. `--package` genera por separado un DEB glo
 - `gcc`, `make`, `tar` y `xz` para compilar el código fuente.
 - `gettext` (`msgfmt`, `msgmerge`, `xgettext`) para construir los catálogos de traducción.
 - `gawk` y `perl` para generar archivos durante la compilación.
+- Para la variante compatible con Debian: `libacl1-dev`, `libattr1-dev`, `libcap-dev`, `libselinux-dev` (en algunas versiones `libselinux1-dev`), `libssl-dev`, `libgmp-dev` y `libsystemd-dev`.
 - `dpkg-deb` y `dpkg-query` solo para la opción `--package`.
 - `~/.local/bin` debe aparecer antes que `/usr/bin` en `PATH` para que el shell elija las versiones locales. El instalador no cambia archivos de configuración del shell.
 
@@ -48,6 +49,7 @@ sin modificar la instalación global. `--package` genera por separado un DEB glo
 just install-gnu-coreutils --check
 just install-gnu-coreutils --plan
 just install-gnu-coreutils --apply
+just install-gnu-coreutils-compatible
 just update-gnu-coreutils
 just package-gnu-coreutils
 ```
@@ -69,6 +71,7 @@ APT sí reemplaza los comandos globales; la acción `--apply` no usa el DEB ni A
 | `--plan` | — | Consulta la versión estable y describe el destino de la acción |
 | `--package` | — | Descarga, verifica, compila y genera el DEB global sin instalarlo |
 | `--apply` | — | Instala o actualiza para el usuario actual; no requiere root |
+| `--debian-compatible` | — | Activa ACL, xattr, libcap, SELinux, OpenSSL, GMP y systemd; requiere `--apply` |
 | `--version X.Y[.Z]` | — | Fija una versión disponible en el servidor de GNU |
 | `--jobs N` | — | Limita el paralelismo de compilación |
 | `--help` | `-h` | Muestra la ayuda |
@@ -102,6 +105,22 @@ Actualizar la instalación local:
 just update-gnu-coreutils
 ```
 
+Instalar o actualizar con las integraciones habilitadas como en Debian:
+
+```bash
+just install-gnu-coreutils-compatible
+```
+
+La variante usa las opciones `--enable-acl`, `--enable-xattr`, `--enable-libcap`,
+`--with-selinux`, `--with-openssl=yes`, `--with-libgmp` y `--with-systemd`.
+En Debian estas opciones requieren los paquetes de desarrollo indicados arriba.
+Instálalos si hace falta con:
+
+```bash
+sudo apt install libacl1-dev libattr1-dev libcap-dev libselinux-dev libssl-dev \
+  libgmp-dev libsystemd-dev
+```
+
 Generar el DEB global sin instalarlo:
 
 ```bash
@@ -121,6 +140,7 @@ COREUTILS_BIN_DIR="$HOME/.local/bin" COREUTILS_JOBS=4 \
 - Descarga por HTTPS y verifica la firma del tarball con una huella OpenPGP fijada.
 - `--apply` rechaza ejecutarse como root y solo escribe bajo las rutas locales configuradas.
 - Mantiene cada versión compilada en su propio directorio y apunta `~/.local/bin` a ella.
+- La variante compatible exige que estén instaladas todas las dependencias `-dev`; si falta alguna, termina antes de descargar y compilar.
 - No modifica `/usr/bin`, el paquete `coreutils` de Debian ni la configuración del shell.
 - `--package` solo crea el DEB. Si se instala manualmente con APT, reemplaza de forma global el paquete esencial `coreutils`.
 
@@ -149,6 +169,13 @@ COREUTILS_BIN_DIR="$HOME/.local/bin" COREUTILS_JOBS=4 \
 ### [Unreleased]
 
 - Sin cambios pendientes.
+
+### v2.1.0 — 2026-12-15
+
+**feat:** añadir una variante local con las integraciones de Debian.
+
+- Habilitar ACL, xattr, libcap, SELinux, OpenSSL, GMP y systemd.
+- Añadir la tarea `install-gnu-coreutils-compatible`.
 
 ### v2.0.0 — 2026-12-15
 
