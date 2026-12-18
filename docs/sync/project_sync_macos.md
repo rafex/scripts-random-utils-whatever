@@ -63,6 +63,8 @@ Después de inicializar, instalar el CLI local y LaunchAgent. El agente observa 
 
 Para elegir proyectos, conecta el disco y abre la TUI con `project-sync tui` o `just project-sync-tui` desde este repositorio. Usa las flechas o `j`/`k` para moverte, `/` para buscar, espacio para marcar proyectos y Enter para confirmar. `q` o Escape cancela. Los proyectos activos aparecen en la lista y no se vuelven a seleccionar.
 
+La TUI usa texto claro sobre negro y resalta la fila actual en amarillo. Si la terminal no admite colores, usa negrita e inversión de texto.
+
 El límite predeterminado es **60 GB decimales** (`60000000000` bytes). En `config.toml`, `[limits].max_local_bytes` permite reducirlo. El gestor también comprueba el espacio libre real y estima el espacio temporal de Unison antes de activar o conciliar. Cuenta archivos, directorios y enlaces bajo la raíz local, incluidos los metadatos Git, redondeando al bloque local y considerando los bloques asignados. Reserva 64 MiB para operaciones y limita Unison a una transferencia simultánea. La lectura puede tardar en árboles grandes. El límite controla las operaciones del gestor, no las escrituras que hagan editores u otros programas directamente.
 
 ## Opciones

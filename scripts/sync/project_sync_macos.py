@@ -659,6 +659,27 @@ def select_projects(
     query = ""
     cursor = offset = 0
     message = "Espacio: seleccionar · /: buscar · Enter: copiar · q: salir"
+    body = heading = selected_attr = active_attr = notice = 0
+    if curses.has_colors():
+        try:
+            curses.start_color()
+            white = 15 if curses.COLORS >= 16 else curses.COLOR_WHITE
+            cyan = 14 if curses.COLORS >= 16 else curses.COLOR_CYAN
+            yellow = 11 if curses.COLORS >= 16 else curses.COLOR_YELLOW
+            green = 10 if curses.COLORS >= 16 else curses.COLOR_GREEN
+            curses.init_pair(1, white, curses.COLOR_BLACK)
+            curses.init_pair(2, cyan, curses.COLOR_BLACK)
+            curses.init_pair(3, curses.COLOR_BLACK, yellow)
+            curses.init_pair(4, green, curses.COLOR_BLACK)
+            curses.init_pair(5, yellow, curses.COLOR_BLACK)
+            body = curses.color_pair(1)
+            heading = curses.color_pair(2)
+            selected_attr = curses.color_pair(3)
+            active_attr = curses.color_pair(4)
+            notice = curses.color_pair(5)
+            screen.bkgd(" ", body)
+        except curses.error:
+            body = heading = selected_attr = active_attr = notice = 0
     try:
         curses.curs_set(0)
     except curses.error:
@@ -669,7 +690,7 @@ def select_projects(
         height, width = screen.getmaxyx()
         if 0 <= y < height and 0 <= x < width - 1:
             try:
-                screen.addnstr(y, x, text, width - x - 1, attr)
+                screen.addnstr(y, x, text, width - x - 1, attr or body)
             except curses.error:
                 pass
 
@@ -690,7 +711,7 @@ def select_projects(
             offset = cursor - page + 1
         growth = sum(estimates[p][0] for p in selected)
         temporary = max((estimates[p][1] for p in selected), default=0)
-        put(0, 0, "Project Sync | seleccionar proyectos", curses.A_BOLD)
+        put(0, 0, "Project Sync | seleccionar proyectos", heading | curses.A_BOLD)
         put(1, 0, f"Uso: {format_bytes(used)} / {format_bytes(config['max_local_bytes'])}  + {format_bytes(growth)} seleccionados")
         put(2, 0, f"Búsqueda: {query or '(todos)'}  |  {len(selected)} seleccionado(s)")
         for index, project in enumerate(visible[offset:offset + page]):
@@ -698,11 +719,15 @@ def select_projects(
             state = states.get(project, "nuevo")
             mark = "x" if project in selected else " "
             size = f" {format_bytes(estimates[project][0])}" if project in estimates else ""
-            attr = curses.A_REVERSE if absolute_index == cursor else 0
+            attr = (selected_attr or curses.A_REVERSE) | curses.A_BOLD if absolute_index == cursor else (
+                active_attr if state == "active" else body
+            )
+            if project in selected and absolute_index != cursor:
+                attr |= curses.A_BOLD
             put(index + 3, 0, f"[{mark}] {project} ({state}){size}", attr)
         if not visible:
             put(3, 0, "No hay proyectos que coincidan.")
-        put(height - 2, 0, message)
+        put(height - 2, 0, message, notice or curses.A_BOLD)
         put(height - 1, 0, f"Temporal estimado: {format_bytes(temporary)}")
         screen.refresh()
         key = screen.get_wch()
