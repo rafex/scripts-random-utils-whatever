@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import curses
 import fcntl
 import datetime as dt
 import json
@@ -11,6 +12,7 @@ import os
 import plistlib
 import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
@@ -32,6 +34,8 @@ LAUNCH_AGENT_LABEL = "com.rafex.project-sync"
 LAUNCH_AGENT_PATH = Path.home() / "Library" / "LaunchAgents" / f"{LAUNCH_AGENT_LABEL}.plist"
 CLI_PATH = Path.home() / ".local" / "bin" / "project-sync"
 SCHEMA_VERSION = 1
+MAX_PROJECT_BYTES = 60_000_000_000  # GB decimales
+SPACE_MARGIN = 64 * 1024 * 1024
 
 
 class SyncError(RuntimeError):
@@ -98,6 +102,7 @@ def write_config(path: Path, data: dict[str, Any]) -> None:
         lines.append(f"{key} = {json.dumps(data[key], ensure_ascii=False)}")
     lines.extend(["", "[unison]"])
     lines.append(f"command = {json.dumps(data['unison_command'])}")
+    lines.extend(["", "[limits]", f"max_local_bytes = {MAX_PROJECT_BYTES}"])
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".toml.tmp")
     temporary.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -117,6 +122,9 @@ def load_config() -> dict[str, Any]:
         raise SyncError("La versión de config.toml no es compatible con este script.")
     paths = config.get("paths", {})
     unison = config.get("unison", {})
+    limit = config.get("limits", {}).get("max_local_bytes", MAX_PROJECT_BYTES)
+    if type(limit) is not int or not 0 < limit <= MAX_PROJECT_BYTES:
+        raise SyncError("limits.max_local_bytes debe ser un entero entre 1 y 60000000000.")
     required = ("external_root", "local_root", "repository_link", "volume_mount", "volume_uuid")
     missing = [key for key in required if not paths.get(key)]
     if missing:
@@ -128,6 +136,7 @@ def load_config() -> dict[str, Any]:
         "volume_mount": expand_path(paths["volume_mount"]),
         "volume_uuid": str(paths["volume_uuid"]).lower(),
         "unison_command": str(unison.get("command", "unison")),
+        "max_local_bytes": limit,
     }
 
 
@@ -249,6 +258,88 @@ def git_lockfiles(project: Path) -> list[Path]:
     return [path for path in git_dir.rglob("*.lock") if path.is_file()]
 
 
+def tree_entries(root: Path, *, include_dirs: bool = False):
+    """Enumerar archivos y enlaces sin seguir enlaces simbólicos."""
+    if not root.exists():
+        return
+    pending = [root]
+    try:
+        while pending:
+            directory = pending.pop()
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    if entry.is_dir(follow_symlinks=False):
+                        if include_dirs:
+                            yield Path(entry.path).relative_to(root), entry.stat(follow_symlinks=False)
+                        pending.append(Path(entry.path))
+                    else:
+                        yield Path(entry.path).relative_to(root), entry.stat(follow_symlinks=False)
+    except OSError as exc:
+        raise SyncError(f"No pude medir {root}: {exc}") from exc
+
+
+def allocation_size(info: os.stat_result, block_size: int) -> int:
+    """Redondear al bloque local; contar también bloques ya asignados."""
+    rounded = ((info.st_size + block_size - 1) // block_size) * block_size
+    return max(rounded, getattr(info, "st_blocks", 0) * 512)
+
+
+def local_block_size(config: dict[str, Any]) -> int:
+    return os.statvfs(config["local_root"]).f_frsize or 4096
+
+
+def local_usage(config: dict[str, Any]) -> int:
+    block_size = local_block_size(config)
+    return sum(allocation_size(info, block_size) for _, info in tree_entries(config["local_root"], include_dirs=True))
+
+
+def transfer_estimate(external: Path, local: Path, block_size: int) -> tuple[int, int]:
+    """Estimar crecimiento y archivo temporal mayor de una copia entrante."""
+    growth = largest = 0
+    for relative, source in tree_entries(external, include_dirs=True):
+        try:
+            target = (local / relative).lstat()
+        except (FileNotFoundError, NotADirectoryError):
+            target = None
+        except OSError as exc:
+            raise SyncError(f"No pude medir {local / relative}: {exc}") from exc
+        size = allocation_size(source, block_size)
+        if target is None or stat.S_IFMT(source.st_mode) != stat.S_IFMT(target.st_mode):
+            growth += size
+            if target is not None and not stat.S_ISDIR(source.st_mode):
+                largest = max(largest, size)
+        else:
+            growth += max(0, size - allocation_size(target, block_size))
+            if not stat.S_ISDIR(source.st_mode) and (
+                source.st_size != target.st_size or source.st_mtime_ns != target.st_mtime_ns
+            ):
+                largest = max(largest, size)
+    return growth, largest
+
+
+def check_capacity(config: dict[str, Any], pairs: list[tuple[Path, Path]], *, releasing: bool = False) -> None:
+    used = local_usage(config)
+    block_size = local_block_size(config)
+    estimates = [transfer_estimate(external, local, block_size) for external, local in pairs]
+    growth = sum(item[0] for item in estimates)
+    temporary = max((item[1] for item in estimates), default=0)
+    limit = config["max_local_bytes"]
+    # Permitir liberar una copia si el uso ya excede el límite y no habrá crecimiento.
+    if used + growth + temporary + SPACE_MARGIN > limit and not (releasing and growth == 0):
+        raise SyncError(
+            f"La operación supera el límite local de {format_bytes(limit)} "
+            f"(uso {format_bytes(used)}, crecimiento estimado {format_bytes(growth)}, "
+            f"{format_bytes(temporary)} temporales). Libera proyectos con deactivate."
+        )
+    free = shutil.disk_usage(config["local_root"]).free
+    if growth + temporary + SPACE_MARGIN > free:
+        raise SyncError(f"Espacio libre insuficiente: {format_bytes(free)} disponibles.")
+
+
+def format_bytes(size: int) -> str:
+    return f"{size / 1_000_000_000:.2f} GB"
+
+
 def validate_git_project(path: Path) -> None:
     git_path = path / ".git"
     if not path.is_dir():
@@ -281,7 +372,8 @@ def run_unison(
             "Hay una operación Git activa o un lock pendiente; no sincronizo: "
             + ", ".join(str(item) for item in locks[:5])
         )
-    command = [config["unison_command"], "-ui", "text", "-batch", "-auto", "-confirmbigdel"]
+    # Una transferencia a la vez mantiene acotado el espacio temporal estimado.
+    command = [config["unison_command"], "-ui", "text", "-batch", "-auto", "-confirmbigdel", "-maxthreads", "1"]
     if first_sync:
         command.append("-ignorearchives")
     command.extend(["-logfile", str(unison_log_path(relative)), str(external), str(local)])
@@ -307,6 +399,7 @@ def sync_one(
     relative: str,
     *,
     activation: bool = False,
+    releasing: bool = False,
 ) -> bool:
     require_external_mounted(config)
     row = get_project(connection, relative)
@@ -320,6 +413,7 @@ def sync_one(
     if activation and row["state"] == "inactive":
         if local.exists() and any(local.iterdir()):
             raise SyncError(f"La ruta local ya existe y contiene archivos; no la sobreescribo: {local}")
+        check_capacity(config, [(external, local)])
         local.mkdir(parents=True, exist_ok=True)
         first_sync = True
         set_project_state(connection, relative, "activating")
@@ -335,6 +429,8 @@ def sync_one(
         raise SyncError(f"No existe la copia local del proyecto: {local}")
     if not local.is_dir():
         raise SyncError(f"La ruta local no es un directorio: {local}")
+    if not first_sync:
+        check_capacity(config, [(external, local)], releasing=releasing)
     code = run_unison(config, relative, external, local, first_sync=first_sync)
     if code == 0:
         set_project_state(connection, relative, "active", synced=True)
@@ -469,7 +565,7 @@ def cmd_deactivate(args: argparse.Namespace) -> int:
                 finish_eviction(connection, config, relative)
             return 0
         with sync_lock():
-            if not sync_one(connection, config, relative, activation=True):
+            if not sync_one(connection, config, relative, activation=True, releasing=True):
                 return 1
             set_project_state(connection, relative, "evicting", synced=True)
             finish_eviction(connection, config, relative)
@@ -526,6 +622,179 @@ def cmd_list(_: argparse.Namespace) -> int:
             suffix = f" — {row['last_error']}" if row["last_error"] else ""
             print(f"{row['state']:10} {row['relative_path']} (última sync: {last_sync}){suffix}")
         return 0
+    finally:
+        connection.close()
+
+
+def discover_projects(root: Path) -> list[str]:
+    """Buscar clones Git sin entrar en ellos ni seguir symlinks."""
+    projects = []
+    errors = []
+    for directory, dirs, files in os.walk(root, followlinks=False, onerror=errors.append):
+        current = Path(directory)
+        if ".git" in dirs:
+            if current != root:
+                projects.append(current.relative_to(root).as_posix())
+            dirs[:] = []
+            continue
+        # Los worktrees enlazados tienen .git como archivo y no son compatibles.
+        if ".git" in files:
+            dirs[:] = []
+            continue
+        dirs[:] = sorted(
+            name for name in dirs
+            if not name.startswith(".") and name not in {"node_modules", "__pycache__"}
+            and not (current / name).is_symlink()
+        )
+    if errors:
+        raise SyncError(f"No pude explorar todo el disco externo: {errors[0]}")
+    return sorted(projects, key=str.casefold)
+
+
+def select_projects(
+    screen: Any, projects: list[str], states: dict[str, str], config: dict[str, Any], used: int
+) -> list[str]:
+    selected: set[str] = set()
+    estimates: dict[str, tuple[int, int]] = {}
+    query = ""
+    cursor = offset = 0
+    message = "Espacio: seleccionar · /: buscar · Enter: copiar · q: salir"
+    try:
+        curses.curs_set(0)
+    except curses.error:
+        pass
+    screen.keypad(True)
+
+    def put(y: int, x: int, text: str, attr: int = 0) -> None:
+        height, width = screen.getmaxyx()
+        if 0 <= y < height and 0 <= x < width - 1:
+            try:
+                screen.addnstr(y, x, text, width - x - 1, attr)
+            except curses.error:
+                pass
+
+    while True:
+        screen.erase()
+        height, width = screen.getmaxyx()
+        if height < 9 or width < 30:
+            put(0, 0, "Amplía la terminal o pulsa q.")
+            screen.refresh()
+            if screen.get_wch() == "q":
+                return []
+            continue
+        visible = [p for p in projects if query.casefold() in p.casefold()]
+        cursor = min(cursor, max(0, len(visible) - 1))
+        page = height - 6
+        offset = min(offset, cursor)
+        if cursor >= offset + page:
+            offset = cursor - page + 1
+        growth = sum(estimates[p][0] for p in selected)
+        temporary = max((estimates[p][1] for p in selected), default=0)
+        put(0, 0, "Project Sync | seleccionar proyectos", curses.A_BOLD)
+        put(1, 0, f"Uso: {format_bytes(used)} / {format_bytes(config['max_local_bytes'])}  + {format_bytes(growth)} seleccionados")
+        put(2, 0, f"Búsqueda: {query or '(todos)'}  |  {len(selected)} seleccionado(s)")
+        for index, project in enumerate(visible[offset:offset + page]):
+            absolute_index = offset + index
+            state = states.get(project, "nuevo")
+            mark = "x" if project in selected else " "
+            size = f" {format_bytes(estimates[project][0])}" if project in estimates else ""
+            attr = curses.A_REVERSE if absolute_index == cursor else 0
+            put(index + 3, 0, f"[{mark}] {project} ({state}){size}", attr)
+        if not visible:
+            put(3, 0, "No hay proyectos que coincidan.")
+        put(height - 2, 0, message)
+        put(height - 1, 0, f"Temporal estimado: {format_bytes(temporary)}")
+        screen.refresh()
+        key = screen.get_wch()
+        if key == "q" or key == "\x1b":
+            return []
+        if key in (curses.KEY_UP, "k"):
+            cursor = max(0, cursor - 1)
+        elif key in (curses.KEY_DOWN, "j"):
+            cursor = min(max(0, len(visible) - 1), cursor + 1)
+        elif key == "/":
+            curses.echo()
+            try:
+                screen.move(height - 2, 0)
+                screen.clrtoeol()
+                put(height - 2, 0, "Buscar: ")
+                query = screen.getstr(height - 2, 8, max(1, width - 10)).decode(errors="replace")
+            finally:
+                curses.noecho()
+            cursor = offset = 0
+        elif key == " " and visible:
+            project = visible[cursor]
+            if states.get(project) in ("active", "evicting"):
+                message = "El proyecto ya está activo o liberándose."
+                continue
+            if project in selected:
+                selected.remove(project)
+                message = "Selección retirada."
+                continue
+            if project not in estimates:
+                put(height - 2, 0, "Calculando tamaño…")
+                screen.refresh()
+                try:
+                    estimates[project] = transfer_estimate(
+                        config["external_root"] / project, config["local_root"] / project, local_block_size(config)
+                    )
+                except SyncError as exc:
+                    message = str(exc)
+                    continue
+            proposed = selected | {project}
+            growth = sum(estimates[p][0] for p in proposed)
+            temporary = max(estimates[p][1] for p in proposed)
+            free = shutil.disk_usage(config["local_root"]).free
+            if used + growth + temporary + SPACE_MARGIN > config["max_local_bytes"] or growth + temporary + SPACE_MARGIN > free:
+                message = "No cabe dentro del límite de 60 GB o del espacio libre."
+            else:
+                selected.add(project)
+                message = "Seleccionado. Enter para confirmar la copia."
+        elif key in ("\n", "\r", curses.KEY_ENTER) and selected:
+            put(height - 2, 0, f"¿Copiar {len(selected)} proyecto(s)? [y/N] ", curses.A_BOLD)
+            screen.refresh()
+            if screen.get_wch() in ("y", "Y", "s", "S"):
+                return sorted(selected)
+            message = "Copia cancelada; puedes ajustar la selección."
+
+
+def cmd_tui(_: argparse.Namespace) -> int:
+    require_macos()
+    config = load_config()
+    require_external_mounted(config)
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        raise SyncError("La TUI requiere una terminal interactiva.")
+    print("Explorando repositorios del disco externo…", flush=True)
+    projects = discover_projects(config["external_root"])
+    if not projects:
+        raise SyncError("No encontré repositorios Git con .git como directorio.")
+    connection = connect_db()
+    try:
+        states = {row["relative_path"]: row["state"] for row in project_rows(connection)}
+        selected = curses.wrapper(select_projects, projects, states, config, local_usage(config))
+        if not selected:
+            print("Sin cambios.")
+            return 0
+        with sync_lock():
+            require_external_mounted(config)
+            pairs = [(config["external_root"] / p, config["local_root"] / p) for p in selected]
+            check_capacity(config, pairs)
+            failed = 0
+            for project in selected:
+                try:
+                    external = safe_project_path(config["external_root"], project, must_exist=True)
+                    validate_git_project(external)
+                    connection.execute(
+                        "INSERT OR IGNORE INTO projects(relative_path,state,added_at,updated_at) VALUES(?,?,?,?)",
+                        (project, "inactive", now_iso(), now_iso()),
+                    )
+                    connection.commit()
+                    if not sync_one(connection, config, project, activation=True):
+                        failed += 1
+                except SyncError as exc:
+                    print(f"Error en {project}: {exc}", file=sys.stderr)
+                    failed += 1
+            return 1 if failed else 0
     finally:
         connection.close()
 
@@ -593,9 +862,27 @@ def install_agent() -> None:
 def cmd_install(args: argparse.Namespace) -> int:
     require_macos()
     APP_SUPPORT.mkdir(parents=True, exist_ok=True)
+    if CONFIG_PATH.is_file():
+        try:
+            contents = CONFIG_PATH.read_text(encoding="utf-8")
+            parsed = tomllib.loads(contents)
+        except (OSError, tomllib.TOMLDecodeError) as exc:
+            raise SyncError(f"No pude actualizar {CONFIG_PATH}: {exc}") from exc
+        if "limits" not in parsed:
+            temporary = CONFIG_PATH.with_suffix(".toml.tmp")
+            temporary.write_text(contents.rstrip() + f"\n\n[limits]\nmax_local_bytes = {MAX_PROJECT_BYTES}\n", encoding="utf-8")
+            temporary.chmod(0o600)
+            os.replace(temporary, CONFIG_PATH)
     source = Path(__file__).resolve()
     if source != INSTALLED_SCRIPT.resolve(strict=False):
-        shutil.copy2(source, INSTALLED_SCRIPT)
+        with tempfile.NamedTemporaryFile(dir=APP_SUPPORT, delete=False) as tmp:
+            temporary = Path(tmp.name)
+        try:
+            shutil.copy2(source, temporary)
+            temporary.chmod(0o755)
+            os.replace(temporary, INSTALLED_SCRIPT)
+        finally:
+            temporary.unlink(missing_ok=True)
     INSTALLED_SCRIPT.chmod(0o755)
     CLI_PATH.parent.mkdir(parents=True, exist_ok=True)
     if CLI_PATH.is_symlink() and CLI_PATH.resolve(strict=False) == INSTALLED_SCRIPT.resolve(strict=False):
@@ -649,6 +936,7 @@ def build_parser() -> argparse.ArgumentParser:
     sync.add_argument("project", nargs="?", help="Limitar a un proyecto activo")
     add_command(subparsers, "link-local", "Apuntar ~/repository al árbol local configurado.", cmd_link_local)
     add_command(subparsers, "list", "Listar proyectos y su estado.", cmd_list)
+    add_command(subparsers, "tui", "Seleccionar proyectos del disco en una interfaz interactiva.", cmd_tui)
     add_command(subparsers, "status", "Mostrar configuración y estado.", cmd_status)
     add_command(subparsers, "watch-once", "Uso interno: conciliar al detectar montaje.", cmd_watch_once)
     install = add_command(subparsers, "install", "Instalar CLI local y opcionalmente el agente de montaje.", cmd_install)

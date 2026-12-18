@@ -3,6 +3,10 @@
 project-sync *args:
     python3 scripts/sync/project_sync_macos.py {{args}}
 
+# Seleccionar proyectos externos para copiar al disco local.
+project-sync-tui:
+    python3 scripts/sync/project_sync_macos.py tui
+
 # Instalar el CLI local y el LaunchAgent que observa /Volumes.
 # Ejecutar después de project-sync init.
 install-project-sync:

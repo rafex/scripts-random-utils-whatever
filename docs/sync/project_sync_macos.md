@@ -47,7 +47,7 @@ La configuración y base de datos se guardan en:
 └── logs/
 ```
 
-`config.toml` contiene rutas, UUID y ejecutable de Unison. `state.sqlite3` guarda el catálogo de proyectos, estados (`inactive`, `activating`, `active`, `evicting`) y último resultado. El script instalado se copia al mismo directorio de Application Support para que siga disponible con el disco externo desmontado.
+`config.toml` contiene rutas, UUID, ejecutable de Unison y límite local. `state.sqlite3` guarda el catálogo de proyectos, estados (`inactive`, `activating`, `active`, `evicting`) y último resultado. El script instalado se copia al mismo directorio de Application Support para que siga disponible con el disco externo desmontado.
 
 ## Uso
 
@@ -60,6 +60,10 @@ Enlace:          ~/repository -> ~/Developer
 ```
 
 Después de inicializar, instalar el CLI local y LaunchAgent. El agente observa cambios en `/Volumes` y concilia proyectos activos al detectar el montaje del volumen configurado. También se puede ejecutar `project-sync sync` manualmente.
+
+Para elegir proyectos, conecta el disco y abre la TUI con `project-sync tui` o `just project-sync-tui` desde este repositorio. Usa las flechas o `j`/`k` para moverte, `/` para buscar, espacio para marcar proyectos y Enter para confirmar. `q` o Escape cancela. Los proyectos activos aparecen en la lista y no se vuelven a seleccionar.
+
+El límite predeterminado es **60 GB decimales** (`60000000000` bytes). En `config.toml`, `[limits].max_local_bytes` permite reducirlo. El gestor también comprueba el espacio libre real y estima el espacio temporal de Unison antes de activar o conciliar. Cuenta archivos, directorios y enlaces bajo la raíz local, incluidos los metadatos Git, redondeando al bloque local y considerando los bloques asignados. Reserva 64 MiB para operaciones y limita Unison a una transferencia simultánea. La lectura puede tardar en árboles grandes. El límite controla las operaciones del gestor, no las escrituras que hagan editores u otros programas directamente.
 
 ## Opciones
 
@@ -75,6 +79,7 @@ Después de inicializar, instalar el CLI local y LaunchAgent. El agente observa 
 | `deactivate <ruta-relativa>` | — | Concilia primero y luego elimina solo la copia local; conserva la copia externa. |
 | `sync [ruta-relativa]` | — | Concilia todos los proyectos activos o uno específico. |
 | `list` | — | Muestra proyectos, estado y última conciliación. |
+| `tui` | `just project-sync-tui` | Explora los repositorios del disco y permite seleccionar varios para copiarlos al local. |
 | `status` | — | Muestra UUID, montaje, rutas y proyectos. |
 | `link-local` | — | Cambia `~/repository` para que apunte a la raíz local configurada. |
 | `install [--agent]` | — | Instala el CLI en `~/.local/bin/project-sync`; `--agent` instala el LaunchAgent. |
@@ -111,6 +116,14 @@ Registrar y activar los proyectos iniciales; luego actualizar el enlace:
 project-sync add github/rafex/proyecto-a
 project-sync activate github/rafex/proyecto-a
 project-sync link-local
+```
+
+Seleccionar proyectos de forma interactiva:
+
+```bash
+project-sync tui
+# Desde la raíz de este repositorio:
+just project-sync-tui
 ```
 
 Seleccionar y activar proyectos:
@@ -151,6 +164,7 @@ python3 scripts/sync/project_sync_macos.py init \
 - Unison se ejecuta en modo batch: propaga cambios no conflictivos y reporta código de salida distinto de cero para archivos omitidos o fallos. El gestor no elimina la copia local si la conciliación no terminó con código cero.
 - Desactivar primero completa una conciliación satisfactoria. Solo entonces elimina la copia local y marca el proyecto inactivo. Al reactivarlo, Unison vuelve a inicializar su estado para copiar desde el externo sin interpretar la ausencia local como una orden de borrado.
 - Un archivo de bloqueo evita ejecuciones simultáneas del gestor.
+- El gestor impide operaciones que superen el límite local configurado o el espacio libre disponible; no permite configurar más de 60 GB.
 - `deactivate` elimina de forma recursiva la copia local del proyecto registrado. Verifica que esté dentro de `~/Developer`; la copia externa no se borra.
 
 ## Fallos conocidos
@@ -179,6 +193,13 @@ python3 scripts/sync/project_sync_macos.py init \
 
 ### [Unreleased]
 - Mejoras pendientes de release.
+
+### v0.2.0 — 2026-12-16
+
+**feat:** selección interactiva y límite de espacio local.
+
+- TUI con búsqueda y selección múltiple de repositorios.
+- Control de capacidad de 60 GB para activación y conciliación.
 
 ### v0.1.0 — 2026-12-15
 
